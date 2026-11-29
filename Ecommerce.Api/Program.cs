@@ -8,6 +8,7 @@ using Ecommerce.API.Middleware;
 using Ecommerce.Application_BAL_;
 using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Core.Interfaces;
+using Ecommerce.Core.Options;
 using Ecommerce.Infrastructure;
 using Ecommerce.Infrastructure_DAL_.BackgroundServices;
 
@@ -42,6 +43,11 @@ builder.Services.AddInfrastructure();
 // --------------------------------------------------
 // Payment Expiration Background Service
 // --------------------------------------------------
+
+var expirationOptions = builder.Configuration
+    .GetSection(PaymentExpirationOptions.SectionName)
+    .Get<PaymentExpirationOptions>() ?? new PaymentExpirationOptions();
+expirationOptions.Validate();
 
 builder.Services.Configure<PaymentExpirationOptions>(
     builder.Configuration.GetSection(PaymentExpirationOptions.SectionName));

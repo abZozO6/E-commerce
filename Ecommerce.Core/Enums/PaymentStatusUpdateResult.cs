@@ -4,5 +4,8 @@ public enum PaymentStatusUpdateResult
 {
     Updated,
     NotFound,
-    NoChange
+    NoChange,
+    AlreadyPaid,
+    InvalidState,
+    IncompatiblePaymentMethod
 }

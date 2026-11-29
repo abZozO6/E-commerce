@@ -21,6 +21,8 @@ namespace Ecommerce.Application_BAL_.DTOs.Orders
 
         public string PaymentStatus { get; set; } = string.Empty;
 
+        public string PaymentMethod { get; set; } = string.Empty;
+
         public decimal Subtotal { get; set; }
 
         public decimal DiscountAmount { get; set; }

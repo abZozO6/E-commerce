@@ -14,6 +14,7 @@ namespace Ecommerce.Core.Entities
         public long? CouponId { get; set; } = null;
         public string Status { get; set; } = "Pending";
         public string PaymentStatus { get; set; } = "Pending";
+        public string PaymentMethod { get; set; } = DefaultPaymentMethod;
         public decimal Subtotal { get; set; }
         public decimal DiscountAmount { get; set; }
         public decimal ShippingCost { get; set; }
@@ -53,5 +54,45 @@ namespace Ecommerce.Core.Entities
         public static bool IsAllowedStatus(string status) =>
             status is "Pending" or "Confirmed" or "Processing"
                 or "Shipped" or "Delivered" or "Cancelled" or "Returned";
+
+        public const string DefaultPaymentMethod = "Card";
+        public const string CashOnDeliveryMethod = "CashOnDelivery";
+
+        /// <summary>
+        /// Normalizes an incoming payment method string to its canonical representation.
+        /// Unrecognized values are returned trimmed for subsequent validation.
+        /// </summary>
+        public static string NormalizePaymentMethod(string? paymentMethod)
+        {
+            if (string.IsNullOrWhiteSpace(paymentMethod))
+                return string.Empty;
+
+            return paymentMethod.Trim().ToLowerInvariant() switch
+            {
+                "card"           => "Card",
+                "wallet"         => "Wallet",
+                "banktransfer"   => "BankTransfer",
+                "cashondelivery" => "CashOnDelivery",
+                _                => paymentMethod.Trim()
+            };
+        }
+
+        /// <summary>
+        /// Checks whether a payment method is one of the supported canonical values.
+        /// </summary>
+        public static bool IsAllowedPaymentMethod(string paymentMethod) =>
+            paymentMethod is "Card" or "Wallet" or "BankTransfer" or "CashOnDelivery";
+
+        /// <summary>
+        /// Returns true when the payment method is Cash on Delivery.
+        /// </summary>
+        public static bool IsCashOnDelivery(string? paymentMethod) =>
+            string.Equals(paymentMethod, CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Returns true when the payment method requires an online payment provider.
+        /// </summary>
+        public static bool IsOnlinePaymentMethod(string? paymentMethod) =>
+            paymentMethod is "Card" or "Wallet" or "BankTransfer";
     }
 }

@@ -27,7 +27,7 @@ public class OrderRepository : IOrderRepository
 
         const string sql = """
         SELECT OrderId, OrderNumber, UserId, CouponId,
-               Status, PaymentStatus, Subtotal,
+               Status, PaymentStatus, PaymentMethod, Subtotal,
                DiscountAmount, ShippingCost, TotalAmount,
                ShippingFullName, ShippingPhone, ShippingCity,
                ShippingStreet, ShippingBuildingDetails, CreatedAt
@@ -46,7 +46,7 @@ public class OrderRepository : IOrderRepository
 
         const string sql = """
             SELECT OrderId, OrderNumber, UserId, CouponId,
-            Status, PaymentStatus, Subtotal,
+            Status, PaymentStatus, PaymentMethod, Subtotal,
             DiscountAmount, ShippingCost, TotalAmount,
             ShippingFullName, ShippingPhone, ShippingCity,
             ShippingStreet, ShippingBuildingDetails, CreatedAt
@@ -71,7 +71,7 @@ public class OrderRepository : IOrderRepository
 
         const string sql = """
             SELECT OrderId, OrderNumber, UserId, CouponId,
-            Status, PaymentStatus, Subtotal,
+            Status, PaymentStatus, PaymentMethod, Subtotal,
             DiscountAmount, ShippingCost, TotalAmount,
             ShippingFullName, ShippingPhone, ShippingCity,
             ShippingStreet, ShippingBuildingDetails, CreatedAt
@@ -98,12 +98,12 @@ public class OrderRepository : IOrderRepository
 
         const string sql = """
             INSERT INTO dbo.Orders (
-                UserId, CouponId, Status, Subtotal, DiscountAmount,
+                UserId, CouponId, Status, PaymentMethod, Subtotal, DiscountAmount,
                 ShippingCost, TotalAmount, ShippingFullName, ShippingPhone,
                 ShippingCity, ShippingStreet, ShippingBuildingDetails
             )
             VALUES (
-                @UserId, @CouponId, @Status, @Subtotal, @DiscountAmount,
+                @UserId, @CouponId, @Status, @PaymentMethod, @Subtotal, @DiscountAmount,
                 @ShippingCost, @TotalAmount, @ShippingFullName, @ShippingPhone,
                 @ShippingCity, @ShippingStreet, @ShippingBuildingDetails
             );
@@ -357,16 +357,21 @@ public class OrderRepository : IOrderRepository
 
             // New orders must start in Pending state; callers cannot choose an arbitrary initial status.
             order.Status = "Pending";
+            order.PaymentStatus = "Pending";
+
+            if (Order.IsCashOnDelivery(order.PaymentMethod) && order.TotalAmount <= 0)
+                throw new InvalidOperationException(
+                    "Cash on Delivery requires an order total greater than zero.");
 
             // Insert the order header after product and cart validation.
             const string insertOrderSql = """
                 INSERT INTO dbo.Orders (
-                    UserId, CouponId, Status, Subtotal, DiscountAmount,
+                    UserId, CouponId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount,
                     ShippingCost, TotalAmount, ShippingFullName, ShippingPhone,
                     ShippingCity, ShippingStreet, ShippingBuildingDetails
                 )
                 VALUES (
-                    @UserId, @CouponId, @Status, @Subtotal, @DiscountAmount,
+                    @UserId, @CouponId, @Status, @PaymentStatus, @PaymentMethod, @Subtotal, @DiscountAmount,
                     @ShippingCost, @TotalAmount, @ShippingFullName, @ShippingPhone,
                     @ShippingCity, @ShippingStreet, @ShippingBuildingDetails
                 );
@@ -473,6 +478,23 @@ public class OrderRepository : IOrderRepository
                     transaction);
             }
 
+            // For Cash on Delivery orders, atomically create the initial Pending payment record
+            // in the same transaction without calling any external payment provider.
+            if (Order.IsCashOnDelivery(order.PaymentMethod))
+            {
+                const string insertCodPaymentSql = """
+                    INSERT INTO dbo.Payments
+                        (OrderId, Provider, ProviderReference, Amount, Status, PaidAt, ExpiresAt)
+                    VALUES
+                        (@OrderId, 'CashOnDelivery', NULL, @Amount, 'Pending', NULL, NULL);
+                    """;
+
+                await connection.ExecuteAsync(
+                    insertCodPaymentSql,
+                    new { OrderId = orderId, Amount = order.TotalAmount },
+                    transaction);
+            }
+
             transaction.Commit();
             return orderId;
         }
@@ -529,34 +551,13 @@ public class OrderRepository : IOrderRepository
                 return false;
             }
 
-            // Restore stock and record one positive inventory return movement per order item.
-            const string restoreStockSql = """
-                UPDATE p
-                SET p.StockQuantity = p.StockQuantity + oi.Quantity
-                FROM dbo.Products AS p
-                INNER JOIN dbo.OrderItems AS oi
-                    ON oi.ProductId = p.ProductId
-                WHERE oi.OrderId = @OrderId;
-
-                INSERT INTO dbo.InventoryTransactions (
-                    ProductId, ReferenceOrderId, QuantityChange,
-                    TransactionType, Notes
-                )
-                SELECT
-                    ProductId, OrderId, Quantity,
-                    'Return', @Notes
-                FROM dbo.OrderItems
-                WHERE OrderId = @OrderId;
-                """;
-
-            await connection.ExecuteAsync(
-                restoreStockSql,
-                new
-                {
-                    OrderId = orderId,
-                    Notes = $"Stock restored after cancellation of order {orderId}."
-                },
-                transaction);
+            await RestoreStockForCancelledOrderAsync(connection, transaction, orderId);
+            await CancelPendingPaymentsForOrderAsync(
+                connection,
+                transaction,
+                orderId,
+                adminUserId: null,
+                reason: "Payment cancelled due to customer order cancellation.");
 
             // Record customer cancellation audit log in the same transaction.
             const string auditSql = """
@@ -594,6 +595,95 @@ public class OrderRepository : IOrderRepository
         }
     }
 
+    private static async Task RestoreStockForCancelledOrderAsync(
+        System.Data.IDbConnection connection,
+        System.Data.IDbTransaction transaction,
+        long orderId)
+    {
+        // Restore stock and record one positive inventory return movement per order item.
+        const string restoreStockSql = """
+            UPDATE p
+            SET p.StockQuantity = p.StockQuantity + oi.Quantity
+            FROM dbo.Products AS p
+            INNER JOIN dbo.OrderItems AS oi
+                ON oi.ProductId = p.ProductId
+            WHERE oi.OrderId = @OrderId;
+
+            INSERT INTO dbo.InventoryTransactions (
+                ProductId, ReferenceOrderId, QuantityChange,
+                TransactionType, Notes
+            )
+            SELECT
+                ProductId, OrderId, Quantity,
+                'Return', @Notes
+            FROM dbo.OrderItems
+            WHERE OrderId = @OrderId;
+            """;
+
+        await connection.ExecuteAsync(
+            restoreStockSql,
+            new
+            {
+                OrderId = orderId,
+                Notes = $"Stock restored after cancellation of order {orderId}."
+            },
+            transaction);
+    }
+
+    private static async Task CancelPendingPaymentsForOrderAsync(
+        System.Data.IDbConnection connection,
+        System.Data.IDbTransaction transaction,
+        long orderId,
+        long? adminUserId,
+        string reason)
+    {
+        const string findPendingSql = """
+            SELECT PaymentId
+            FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+            WHERE OrderId = @OrderId
+              AND Status = 'Pending';
+            """;
+
+        var pendingPaymentIds = (await connection.QueryAsync<long>(
+            findPendingSql,
+            new { OrderId = orderId },
+            transaction)).AsList();
+
+        if (pendingPaymentIds.Count == 0)
+            return;
+
+        const string cancelPaymentsSql = """
+            UPDATE dbo.Payments
+            SET Status = 'Cancelled'
+            WHERE OrderId = @OrderId
+              AND Status = 'Pending';
+            """;
+
+        await connection.ExecuteAsync(cancelPaymentsSql, new { OrderId = orderId }, transaction);
+
+        const string insertAuditSql = """
+            INSERT INTO dbo.PaymentStatusAuditLogs
+                (PaymentId, AdminUserId, OldStatus, NewStatus,
+                 TransactionReference, Reason, ChangedAt)
+            VALUES
+                (@PaymentId, @AdminUserId, 'Pending', 'Cancelled',
+                 NULL, @Reason, SYSUTCDATETIME());
+            """;
+
+        foreach (var paymentId in pendingPaymentIds)
+        {
+            await connection.ExecuteAsync(
+                insertAuditSql,
+                new
+                {
+                    PaymentId = paymentId,
+                    AdminUserId = adminUserId,
+                    Reason = reason
+                },
+                transaction);
+        }
+    }
+
     /// <summary>
     /// Validates the order fields that must satisfy the database constraints.
     /// Coupon eligibility and shipping-price calculation must be validated by the service.
@@ -620,6 +710,11 @@ public class OrderRepository : IOrderRepository
 
         if (string.IsNullOrWhiteSpace(order.ShippingStreet))
             throw new ArgumentException("Shipping street is required.");
+
+        order.PaymentMethod = Order.NormalizePaymentMethod(order.PaymentMethod);
+        if (!Order.IsAllowedPaymentMethod(order.PaymentMethod))
+            throw new ArgumentException(
+                "Unsupported payment method. Supported values: Card, Wallet, BankTransfer, CashOnDelivery.");
     }
 
     /// <summary>
@@ -727,7 +822,7 @@ public class OrderRepository : IOrderRepository
         {
             // Lock the order row for the duration of this transaction.
             const string selectSql = """
-                SELECT OrderId, Status, PaymentStatus
+                SELECT OrderId, Status, PaymentStatus, PaymentMethod
                 FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
                 WHERE OrderId = @OrderId;
                 """;
@@ -745,6 +840,7 @@ public class OrderRepository : IOrderRepository
 
             var currentStatus = snapshot.Status;
             var paymentStatus = snapshot.PaymentStatus;
+            var isCod = Order.IsCashOnDelivery(snapshot.PaymentMethod);
 
             // No-op when the requested status equals the current status.
             if (string.Equals(currentStatus, normalizedNew, StringComparison.OrdinalIgnoreCase))
@@ -761,7 +857,13 @@ public class OrderRepository : IOrderRepository
                 return OrderStatusUpdateResult.InvalidTransition;
             }
 
-            if (PaymentRequiredTargets.Contains(normalizedNew)
+            // Online orders require Paid before Confirmed/Processing/Shipped/Delivered.
+            // COD orders can be Confirmed/Processed/Shipped unpaid, but MUST be Paid before Delivered.
+            var requiresPaid = isCod
+                ? string.Equals(normalizedNew, "Delivered", StringComparison.OrdinalIgnoreCase)
+                : PaymentRequiredTargets.Contains(normalizedNew);
+
+            if (requiresPaid
                 && !string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
             {
                 transaction.Rollback();
@@ -778,33 +880,13 @@ public class OrderRepository : IOrderRepository
 
             if (string.Equals(normalizedNew, "Cancelled", StringComparison.OrdinalIgnoreCase))
             {
-                const string restoreStockSql = """
-                    UPDATE p
-                    SET p.StockQuantity = p.StockQuantity + oi.Quantity
-                    FROM dbo.Products AS p
-                    INNER JOIN dbo.OrderItems AS oi
-                        ON oi.ProductId = p.ProductId
-                    WHERE oi.OrderId = @OrderId;
-
-                    INSERT INTO dbo.InventoryTransactions (
-                        ProductId, ReferenceOrderId, QuantityChange,
-                        TransactionType, Notes
-                    )
-                    SELECT
-                        ProductId, OrderId, Quantity,
-                        'Return', @Notes
-                    FROM dbo.OrderItems
-                    WHERE OrderId = @OrderId;
-                    """;
-
-                await connection.ExecuteAsync(
-                    restoreStockSql,
-                    new
-                    {
-                        OrderId = orderId,
-                        Notes = $"Stock restored after cancellation of order {orderId}."
-                    },
-                    transaction);
+                await RestoreStockForCancelledOrderAsync(connection, transaction, orderId);
+                await CancelPendingPaymentsForOrderAsync(
+                    connection,
+                    transaction,
+                    orderId,
+                    adminUserId,
+                    $"Payment cancelled due to admin order cancellation: {trimmedReason}");
             }
 
             // Apply the status change.
@@ -854,6 +936,7 @@ public class OrderRepository : IOrderRepository
         public long OrderId { get; init; }
         public string Status { get; init; } = string.Empty;
         public string PaymentStatus { get; init; } = string.Empty;
+        public string PaymentMethod { get; init; } = string.Empty;
     }
 
 }

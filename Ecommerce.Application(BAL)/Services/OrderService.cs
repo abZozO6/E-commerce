@@ -3,6 +3,8 @@ using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
 using Ecommerce.Core.Interfaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ecommerce.Application_BAL_.Services;
 
@@ -21,6 +23,7 @@ public class OrderService : IOrderService
     private readonly IProductRepository _productRepository;
     private readonly ICouponRepository _couponRepository;
     private readonly IOrderStatusAuditRepository _auditRepository;
+    private readonly ILogger<OrderService> _logger;
 
     public OrderService(
         IOrderRepository orderRepository,
@@ -31,7 +34,8 @@ public class OrderService : IOrderService
         ICartItemRepository cartItemRepository,
         IProductRepository productRepository,
         ICouponRepository couponRepository,
-        IOrderStatusAuditRepository auditRepository)
+        IOrderStatusAuditRepository auditRepository,
+        ILogger<OrderService>? logger = null)
     {
         _orderRepository = orderRepository
             ?? throw new ArgumentNullException(nameof(orderRepository));
@@ -51,6 +55,7 @@ public class OrderService : IOrderService
             ?? throw new ArgumentNullException(nameof(couponRepository));
         _auditRepository = auditRepository
             ?? throw new ArgumentNullException(nameof(auditRepository));
+        _logger = logger ?? NullLogger<OrderService>.Instance;
     }
 
     // Customer: retrieve the current user's orders.
@@ -106,6 +111,15 @@ public class OrderService : IOrderService
         ValidateId(userId, nameof(userId));
         ArgumentNullException.ThrowIfNull(dto);
         ValidateId(dto.AddressId, nameof(dto.AddressId));
+
+        if (string.IsNullOrWhiteSpace(dto.PaymentMethod))
+            throw new ArgumentException("Payment method is required.", nameof(dto));
+
+        var normalizedPaymentMethod = Order.NormalizePaymentMethod(dto.PaymentMethod);
+        if (!Order.IsAllowedPaymentMethod(normalizedPaymentMethod))
+            throw new ArgumentException(
+                $"Unsupported payment method '{dto.PaymentMethod}'. Supported values: Card, Wallet, BankTransfer, CashOnDelivery.",
+                nameof(dto));
 
         var user = await _userRepository.GetByIdAsync(userId);
 
@@ -189,6 +203,7 @@ public class OrderService : IOrderService
             CouponId = couponId,
             Status = "Pending",
             PaymentStatus = "Pending",
+            PaymentMethod = normalizedPaymentMethod,
             Subtotal = orderItems.Sum(x => x.UnitPrice * x.Quantity),
             DiscountAmount = 0,
             ShippingCost = 0, // Replace when the store's shipping policy is defined.
@@ -199,11 +214,21 @@ public class OrderService : IOrderService
             ShippingBuildingDetails = address.BuildingDetails
         };
 
-        return await _orderRepository.CreateOrderWithTransactionAsync(
+        var orderId = await _orderRepository.CreateOrderWithTransactionAsync(
             order,
             orderItems,
             productRowVersions,
             cart.CartId);
+
+        if (Order.IsCashOnDelivery(normalizedPaymentMethod))
+        {
+            _logger.LogInformation(
+                "Created COD order {OrderId} for user {UserId} with atomic Pending COD payment.",
+                orderId,
+                userId);
+        }
+
+        return orderId;
     }
 
     // Customer: may cancel only their own Pending order.
@@ -268,6 +293,7 @@ public class OrderService : IOrderService
             CouponId = order.CouponId,
             Status = order.Status,
             PaymentStatus = order.PaymentStatus,
+            PaymentMethod = order.PaymentMethod,
             Subtotal = order.Subtotal,
             DiscountAmount = order.DiscountAmount,
             ShippingCost = order.ShippingCost,

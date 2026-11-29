@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Ecommerce.Core.Entities;
 
 namespace Ecommerce.Application_BAL_.DTOs.Orders
 {
@@ -15,5 +16,9 @@ namespace Ecommerce.Application_BAL_.DTOs.Orders
 
         [MaxLength(50)]
         public string? CouponCode { get; set; }
+
+        [Required]
+        [MaxLength(30)]
+        public string PaymentMethod { get; set; } = Order.DefaultPaymentMethod;
     }
 }

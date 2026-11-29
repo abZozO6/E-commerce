@@ -2,6 +2,7 @@
 using Ecommerce.Application_BAL_.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Ecommerce.Application_BAL_.Helpers;
+using Ecommerce.Core.Options;
 using Microsoft.Extensions.Configuration;
 using System;
 using System.Collections.Generic;
@@ -42,6 +43,7 @@ namespace Ecommerce.Application_BAL_
             services.AddScoped<IPaymentService, PaymentService>();
 
             services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
+            services.Configure<PaymentExpirationOptions>(configuration.GetSection(PaymentExpirationOptions.SectionName));
 
             services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 

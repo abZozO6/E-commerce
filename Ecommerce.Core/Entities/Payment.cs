@@ -15,6 +15,7 @@ namespace Ecommerce.Core.Entities
         public decimal Amount { get; set; }
         public string Status { get; set; } = "Pending";
         public DateTime? PaidAt { get; set; } = null;
+        public DateTime? ExpiresAt { get; set; } = null;
         public DateTime CreatedAt { get; set; }
 
 

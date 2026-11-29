@@ -1,6 +1,6 @@
-using Dapper;
+using Ecommerce.Core.Enums;
 using Ecommerce.Core.Interfaces;
-using Ecommerce.Infrastructure_DAL_.Data;
+using Ecommerce.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,42 +9,19 @@ using Microsoft.Extensions.Options;
 namespace Ecommerce.Infrastructure_DAL_.BackgroundServices;
 
 /// <summary>
-/// Configuration options for <see cref="PaymentExpirationService"/>.
-/// Bind from <c>appsettings.json</c> section <c>"PaymentExpiration"</c>.
-/// </summary>
-public sealed class PaymentExpirationOptions
-{
-    public const string SectionName = "PaymentExpiration";
-
-    /// <summary>
-    /// How old a Pending payment must be (in minutes) before it is expired.
-    /// Default: 30 minutes.
-    /// </summary>
-    public int ExpirationMinutes { get; set; } = 30;
-
-    /// <summary>
-    /// How often the background service polls for expired payments (in minutes).
-    /// Default: 5 minutes.
-    /// </summary>
-    public int PollingIntervalMinutes { get; set; } = 5;
-}
-
-/// <summary>
-/// Background service that periodically cancels Pending payments whose
-/// <c>CreatedAt</c> age exceeds <see cref="PaymentExpirationOptions.ExpirationMinutes"/>.
+/// Background service that periodically scans for expired Pending online payments
+/// (<c>ExpiresAt &lt;= SYSUTCDATETIME()</c>) in bounded batches and cancels only the
+/// expired payment attempt.
 ///
-/// Design:
-///   - Uses a dedicated SQL query to find and cancel expired payments atomically.
-///   - Each expiration is recorded in <c>PaymentStatusAuditLogs</c> with a system-level
-///     AdminUserId of 0 (reserved for automated system actions; never a real user).
-///   - Order's <c>PaymentStatus</c> is updated to <c>Failed</c> for expired pending payments.
-///   - Uses UPDLOCK to serialize with concurrent payment settlement attempts.
-///
-/// Replace with a proper job scheduler (Hangfire, Quartz) for production workloads.
+/// Business guarantees:
+///   - Cash on Delivery (COD) payments (<c>ExpiresAt IS NULL</c>) are NEVER expired.
+///   - Orders are NEVER cancelled when a payment attempt expires; customers may retry.
+///   - Stock reservations and coupon usages are NOT released upon payment expiration.
+///   - Concurrent workers/webhooks are serialized by <c>UPDLOCK, HOLDLOCK</c> inside <see cref="IPaymentRepository.ExpirePaymentAsync"/>.
 /// </summary>
 public sealed class PaymentExpirationService : BackgroundService
 {
-    private const string ExpirationReason = "Payment expired: exceeded the maximum allowed pending duration.";
+    private const string ExpirationReason = "Payment expired: exceeded the configured payment attempt expiration time.";
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<PaymentExpirationService> _logger;
@@ -55,23 +32,27 @@ public sealed class PaymentExpirationService : BackgroundService
         ILogger<PaymentExpirationService> logger,
         IOptions<PaymentExpirationOptions> options)
     {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _options = options.Value;
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
+        _options.Validate();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation(
-            "PaymentExpirationService started. ExpirationMinutes={ExpirationMinutes}, PollingIntervalMinutes={PollingIntervalMinutes}",
-            _options.ExpirationMinutes,
-            _options.PollingIntervalMinutes);
+            "PaymentExpirationService started. CardMinutes={CardMinutes}, WalletMinutes={WalletMinutes}, BankTransferHours={BankTransferHours}, ScanIntervalSeconds={ScanIntervalSeconds}, BatchSize={BatchSize}",
+            _options.CardMinutes,
+            _options.WalletMinutes,
+            _options.BankTransferHours,
+            _options.ScanIntervalSeconds,
+            _options.BatchSize);
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await ExpirePaymentsAsync(stoppingToken);
+                await ProcessExpiredPaymentsAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -79,43 +60,43 @@ public sealed class PaymentExpirationService : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "PaymentExpirationService encountered an unexpected error.");
+                _logger.LogError(ex, "PaymentExpirationService encountered an unexpected error during scan.");
             }
 
-            await Task.Delay(
-                TimeSpan.FromMinutes(_options.PollingIntervalMinutes),
-                stoppingToken);
+            try
+            {
+                await Task.Delay(
+                    TimeSpan.FromSeconds(_options.ScanIntervalSeconds),
+                    stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
         }
 
         _logger.LogInformation("PaymentExpirationService stopped.");
     }
 
-    private async Task ExpirePaymentsAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs a single bounded expiration scan and returns the number of payments transitioned to Cancelled.
+    /// </summary>
+    public async Task<int> ProcessExpiredPaymentsAsync(CancellationToken cancellationToken = default)
     {
         using var scope = _scopeFactory.CreateScope();
-        var connectionFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
         var paymentRepository = scope.ServiceProvider.GetRequiredService<IPaymentRepository>();
 
-        // Find all Pending payments older than the configured threshold.
-        const string findExpiredSql = """
-            SELECT PaymentId
-            FROM dbo.Payments WITH (NOLOCK)
-            WHERE Status = 'Pending'
-              AND CreatedAt < DATEADD(MINUTE, @NegativeMinutes, SYSUTCDATETIME());
-            """;
-
-        using var connection = connectionFactory.CreateConnection();
-
-        var expiredIds = (await connection.QueryAsync<long>(
-            findExpiredSql,
-            new { NegativeMinutes = -_options.ExpirationMinutes })).AsList();
+        var expiredIds = await paymentRepository.GetExpiredPendingOnlinePaymentIdsAsync(
+            _options.BatchSize,
+            cancellationToken);
 
         if (expiredIds.Count == 0)
-            return;
+            return 0;
 
         _logger.LogInformation(
-            "PaymentExpirationService found {Count} expired payment(s) to cancel.",
-            expiredIds.Count);
+            "PaymentExpirationService found {Count} expired online payment attempt(s) to cancel (BatchSize={BatchSize}).",
+            expiredIds.Count,
+            _options.BatchSize);
 
         var expiredCount = 0;
         var skippedCount = 0;
@@ -127,48 +108,44 @@ public sealed class PaymentExpirationService : BackgroundService
 
             try
             {
-                // ExpirePaymentAsync applies UPDLOCK and validates transitions.
-                // Pending → Cancelled is an allowed transition.
-                // If the payment was settled concurrently, the transition guard rejects it safely.
-                var result = await paymentRepository.ExpirePaymentAsync(
-                    paymentId,
-                    ExpirationReason);
+                var result = await paymentRepository.ExpirePaymentAsync(paymentId, ExpirationReason);
 
                 switch (result)
                 {
-                    case Core.Enums.PaymentStatusUpdateResult.Updated:
+                    case PaymentStatusUpdateResult.Updated:
                         expiredCount++;
                         _logger.LogInformation(
-                            "Payment {PaymentId} expired and cancelled by system.",
+                            "Payment attempt {PaymentId} expired and marked Cancelled by system.",
                             paymentId);
                         break;
 
-                    case Core.Enums.PaymentStatusUpdateResult.NoChange:
-                    case Core.Enums.PaymentStatusUpdateResult.NotFound:
-                        // Concurrently settled or already cancelled — both are fine.
+                    case PaymentStatusUpdateResult.NoChange:
+                    case PaymentStatusUpdateResult.NotFound:
+                    case PaymentStatusUpdateResult.InvalidState:
                         skippedCount++;
                         break;
                 }
             }
             catch (InvalidOperationException ex)
             {
-                // Transition blocked (e.g. already Succeeded) — log and continue.
+                // Concurrently settled or otherwise ineligible — safe to skip.
                 skippedCount++;
                 _logger.LogDebug(
-                    ex,
-                    "Payment {PaymentId} could not be expired: {Reason}",
+                    "Payment attempt {PaymentId} skipped during expiration: {Reason}",
                     paymentId,
                     ex.Message);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to expire payment {PaymentId}.", paymentId);
+                _logger.LogError(ex, "Failed to expire payment attempt {PaymentId}.", paymentId);
             }
         }
 
         _logger.LogInformation(
-            "PaymentExpirationService completed. Expired={Expired}, Skipped={Skipped}.",
+            "PaymentExpirationService batch completed. Expired={Expired}, Skipped={Skipped}.",
             expiredCount,
             skippedCount);
+
+        return expiredCount;
     }
 }

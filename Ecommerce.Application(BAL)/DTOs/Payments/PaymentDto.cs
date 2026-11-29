@@ -22,6 +22,8 @@ namespace Ecommerce.Application_BAL_.DTOs.Payments
 
         public DateTime? PaidAt { get; set; }
 
+        public DateTime? ExpiresAt { get; set; }
+
         public DateTime CreatedAt { get; set; }
     }
 }

@@ -17,6 +17,13 @@ public interface IPaymentRepository
 
     Task<long> CreateAsync(Payment payment);
 
+    /// <summary>
+    /// Creates a retry payment attempt for an order. If an existing Pending online payment
+    /// has already passed its ExpiresAt timestamp, it is atomically expired to Cancelled
+    /// before creating the new attempt. Never expires COD payments.
+    /// </summary>
+    Task<long> CreateRetryAsync(Payment payment);
+
     Task<bool> UpdateStatusAsync(long paymentId, string newStatus, string? transactionReference = null);
 
     /// <summary>
@@ -31,7 +38,27 @@ public interface IPaymentRepository
         string reason);
 
     /// <summary>
-    /// System-initiated expiration of a pending payment. Atomically transitions to Cancelled and records an audit log.
+    /// Admin-only: atomically collects Cash on Delivery payment for an eligible order,
+    /// marking Payment Succeeded, Order PaymentStatus Paid, and inserting an audit record.
+    /// Returns AlreadyPaid or InvalidState for duplicate or ineligible attempts.
+    /// </summary>
+    Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
+        long orderId,
+        long adminUserId,
+        string reason,
+        string? collectionReference = null);
+
+    /// <summary>
+    /// Returns a bounded batch of Pending online payment IDs whose ExpiresAt <= SYSUTCDATETIME().
+    /// Excludes CashOnDelivery payments.
+    /// </summary>
+    Task<IReadOnlyList<long>> GetExpiredPendingOnlinePaymentIdsAsync(
+        int batchSize,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// System-initiated expiration of a pending online payment. Atomically transitions to Cancelled and records an audit log.
+    /// Never expires COD payments or non-expired attempts.
     /// </summary>
     Task<PaymentStatusUpdateResult> ExpirePaymentAsync(long paymentId, string reason);
 }

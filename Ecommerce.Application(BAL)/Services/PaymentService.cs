@@ -3,26 +3,44 @@ using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
 using Ecommerce.Core.Interfaces;
+using Ecommerce.Core.Options;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Ecommerce.Application_BAL_.Services;
 
 public class PaymentService : IPaymentService
 {
+    private static readonly IReadOnlyDictionary<string, HashSet<string>> CompatibleOnlineProviders =
+        new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Card"]         = new(StringComparer.OrdinalIgnoreCase) { "Simulator", "Card", "Stripe" },
+            ["Wallet"]       = new(StringComparer.OrdinalIgnoreCase) { "Simulator", "Wallet", "PayPal", "ApplePay", "GooglePay" },
+            ["BankTransfer"] = new(StringComparer.OrdinalIgnoreCase) { "Simulator", "BankTransfer" }
+        };
+
     private readonly IPaymentRepository _paymentRepository;
     private readonly IOrderRepository _orderRepository;
     private readonly IPaymentStatusAuditRepository _auditRepository;
     private readonly IPaymentProvider _paymentProvider;
+    private readonly PaymentExpirationOptions _expirationOptions;
+    private readonly ILogger<PaymentService> _logger;
 
     public PaymentService(
         IPaymentRepository paymentRepository,
         IOrderRepository orderRepository,
         IPaymentStatusAuditRepository auditRepository,
-        IPaymentProvider paymentProvider)
+        IPaymentProvider paymentProvider,
+        IOptions<PaymentExpirationOptions> expirationOptions,
+        ILogger<PaymentService>? logger = null)
     {
         _paymentRepository = paymentRepository;
         _orderRepository = orderRepository;
         _auditRepository = auditRepository;
         _paymentProvider = paymentProvider;
+        _expirationOptions = (expirationOptions ?? throw new ArgumentNullException(nameof(expirationOptions))).Value;
+        _logger = logger ?? NullLogger<PaymentService>.Instance;
     }
 
     public async Task<PaymentDto?> GetMyPaymentByIdAsync(
@@ -68,10 +86,23 @@ public class PaymentService : IPaymentService
         return payments.Select(MapToDto);
     }
 
-    public async Task<InitiatePaymentResult> InitiatePaymentAsync(
+    public Task<InitiatePaymentResult> InitiatePaymentAsync(
         long orderId,
         long userId,
-        CreatePaymentDto dto)
+        CreatePaymentDto dto) =>
+        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: false);
+
+    public Task<InitiatePaymentResult> RetryPaymentAsync(
+        long orderId,
+        long userId,
+        CreatePaymentDto dto) =>
+        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: true);
+
+    private async Task<InitiatePaymentResult> CreateOnlinePaymentAttemptAsync(
+        long orderId,
+        long userId,
+        CreatePaymentDto dto,
+        bool isRetry)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(userId, nameof(userId));
@@ -108,9 +139,19 @@ public class PaymentService : IPaymentService
             throw new InvalidOperationException(
                 "This order has already been refunded.");
 
+        if (Order.IsCashOnDelivery(order.PaymentMethod))
+            throw new InvalidOperationException(
+                "Online payment cannot be initiated for a Cash on Delivery order.");
+
+        if (!IsProviderCompatible(order.PaymentMethod, provider))
+            throw new InvalidOperationException(
+                $"Payment provider '{provider}' is not compatible with order payment method '{order.PaymentMethod}'.");
+
         if (order.TotalAmount <= 0)
             throw new InvalidOperationException(
                 "Order amount must be greater than zero.");
+
+        var expiresAtUtc = _expirationOptions.CalculateExpiresAtUtc(order.PaymentMethod, DateTime.UtcNow);
 
         // Create a provider session before inserting the payment record.
         var session = await _paymentProvider.CreateSessionAsync(
@@ -129,17 +170,45 @@ public class PaymentService : IPaymentService
             ProviderReference = session.ProviderSessionId,
             Amount = order.TotalAmount,
             Status = "Pending",
-            PaidAt = null
+            PaidAt = null,
+            ExpiresAt = expiresAtUtc
         };
 
-        var paymentId = await _paymentRepository.CreateAsync(payment);
+        var paymentId = isRetry
+            ? await _paymentRepository.CreateRetryAsync(payment)
+            : await _paymentRepository.CreateAsync(payment);
+
+        _logger.LogInformation(
+            "{Action} payment attempt {PaymentId} for order {OrderId} (Method={PaymentMethod}, Provider={Provider}, ExpiresAtUtc={ExpiresAtUtc}).",
+            isRetry ? "Retried" : "Initiated",
+            paymentId,
+            orderId,
+            order.PaymentMethod,
+            provider,
+            expiresAtUtc);
 
         return new InitiatePaymentResult
         {
             PaymentId = paymentId,
             CheckoutUrl = session.CheckoutUrl,
-            ProviderSessionId = session.ProviderSessionId
+            ProviderSessionId = session.ProviderSessionId,
+            ExpiresAt = expiresAtUtc
         };
+    }
+
+    private bool IsProviderCompatible(string orderPaymentMethod, string requestedProvider)
+    {
+        if (string.Equals(requestedProvider, Order.CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(requestedProvider, "COD", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(requestedProvider, _paymentProvider.ProviderName, StringComparison.OrdinalIgnoreCase))
+            return Order.IsOnlinePaymentMethod(orderPaymentMethod);
+
+        return CompatibleOnlineProviders.TryGetValue(orderPaymentMethod, out var allowed) &&
+               allowed.Contains(requestedProvider);
     }
 
     /// <summary>
@@ -258,12 +327,75 @@ public class PaymentService : IPaymentService
             throw new ArgumentException(
                 $"Invalid payment status '{newStatus}'. Allowed values: {string.Join(", ", allowedAdminStatuses)}.");
 
-        return await _paymentRepository.AdminUpdateStatusAsync(
+        var result = await _paymentRepository.AdminUpdateStatusAsync(
             paymentId,
             normalizedStatus,
             dto.TransactionReference,
             adminUserId,
             reason);
+
+        _logger.LogInformation(
+            "Admin {AdminUserId} executed status update on payment {PaymentId} to {NewStatus}. Result={Result}.",
+            adminUserId,
+            paymentId,
+            normalizedStatus,
+            result);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Admin-only: atomically collects Cash on Delivery payment for an eligible order.
+    /// </summary>
+    public async Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
+        long orderId,
+        long adminUserId,
+        CollectCodPaymentDto dto)
+    {
+        ValidateId(orderId, nameof(orderId));
+        ValidateId(adminUserId, nameof(adminUserId));
+        ArgumentNullException.ThrowIfNull(dto);
+
+        var reason = dto.Reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("Reason is required for COD collection.", nameof(dto));
+
+        if (reason.Length > 500)
+            throw new ArgumentException("Reason cannot exceed 500 characters.", nameof(dto));
+
+        var result = await _paymentRepository.CollectCodPaymentAsync(
+            orderId,
+            adminUserId,
+            reason,
+            dto.CollectionReference);
+
+        switch (result)
+        {
+            case PaymentStatusUpdateResult.Updated:
+                _logger.LogInformation(
+                    "COD payment collected for order {OrderId} by user {AdminUserId}.",
+                    orderId,
+                    adminUserId);
+                break;
+
+            case PaymentStatusUpdateResult.AlreadyPaid:
+                _logger.LogWarning(
+                    "Duplicate COD collection attempted for already-paid order {OrderId} by user {AdminUserId}.",
+                    orderId,
+                    adminUserId);
+                break;
+
+            case PaymentStatusUpdateResult.InvalidState:
+            case PaymentStatusUpdateResult.IncompatiblePaymentMethod:
+                _logger.LogWarning(
+                    "Rejected COD collection for order {OrderId} by user {AdminUserId}. Result={Result}.",
+                    orderId,
+                    adminUserId,
+                    result);
+                break;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -342,6 +474,7 @@ public class PaymentService : IPaymentService
             Amount = payment.Amount,
             Status = payment.Status,
             PaidAt = payment.PaidAt,
+            ExpiresAt = payment.ExpiresAt,
             CreatedAt = payment.CreatedAt
         };
     }

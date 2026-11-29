@@ -25,12 +25,27 @@ public class PaymentsController : ControllerBase
 
     // POST: api/Payments/order/5
     [HttpPost("order/{orderId:long}")]
-    public async Task<ActionResult<InitiatePaymentResult>> InitiatePayment(long orderId, CreatePaymentDto dto)
+    public async Task<ActionResult<InitiatePaymentResult>> InitiatePayment(long orderId, [FromBody] CreatePaymentDto dto)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized();
 
         var result = await _paymentService.InitiatePaymentAsync(orderId, userId, dto);
+
+        return CreatedAtAction(
+            nameof(GetPaymentById),
+            new { id = result.PaymentId },
+            result);
+    }
+
+    // POST: api/Payments/order/5/retry
+    [HttpPost("order/{orderId:long}/retry")]
+    public async Task<ActionResult<InitiatePaymentResult>> RetryPayment(long orderId, [FromBody] CreatePaymentDto dto)
+    {
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
+
+        var result = await _paymentService.RetryPaymentAsync(orderId, userId, dto);
 
         return CreatedAtAction(
             nameof(GetPaymentById),
@@ -101,6 +116,43 @@ public class PaymentsController : ControllerBase
             PaymentStatusUpdateResult.NoChange => Ok(new
             {
                 message = "Payment already has the requested status. No changes were made."
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
+
+    /// <summary>
+    /// Admin (acting as delivery/cash collector until a dedicated Delivery role is introduced)
+    /// records Cash on Delivery payment collection for an order.
+    /// </summary>
+    // POST: api/Payments/order/5/collect-cod
+    [Authorize(Roles = "Admin")]
+    [HttpPost("order/{orderId:long}/collect-cod")]
+    public async Task<IActionResult> CollectCodPayment(long orderId, [FromBody] CollectCodPaymentDto dto)
+    {
+        if (!TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        var result = await _paymentService.CollectCodPaymentAsync(orderId, adminUserId, dto);
+
+        return result switch
+        {
+            PaymentStatusUpdateResult.Updated => Ok(new
+            {
+                message = "Cash on Delivery payment collected successfully."
+            }),
+            PaymentStatusUpdateResult.NotFound => NotFound(),
+            PaymentStatusUpdateResult.AlreadyPaid => Conflict(new
+            {
+                message = "Payment has already been collected for this order."
+            }),
+            PaymentStatusUpdateResult.IncompatiblePaymentMethod => Conflict(new
+            {
+                message = "Cash on Delivery collection is only valid for Cash on Delivery orders."
+            }),
+            PaymentStatusUpdateResult.InvalidState => Conflict(new
+            {
+                message = "Order or payment is not in an eligible state for COD collection."
             }),
             _ => StatusCode(StatusCodes.Status500InternalServerError)
         };

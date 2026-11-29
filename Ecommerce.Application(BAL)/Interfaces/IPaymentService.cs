@@ -18,6 +18,19 @@ public interface IPaymentService
 
     Task<InitiatePaymentResult> InitiatePaymentAsync(long orderId, long userId, CreatePaymentDto dto);
 
+    /// <summary>
+    /// Customer-only: retries an online payment attempt for an eligible unpaid order after expiration or failure.
+    /// </summary>
+    Task<InitiatePaymentResult> RetryPaymentAsync(long orderId, long userId, CreatePaymentDto dto);
+
+    /// <summary>
+    /// Admin-only: records Cash on Delivery payment collection atomically with order payment status and audit log.
+    /// </summary>
+    Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
+        long orderId,
+        long adminUserId,
+        CollectCodPaymentDto dto);
+
     Task<bool> HandleVerifiedCallbackAsync(
         long paymentId,
         string newStatus,
