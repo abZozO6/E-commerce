@@ -206,7 +206,7 @@ builder.Services.AddAuthentication(options =>
         RoleClaimType = ClaimTypes.Role
     };
 
-    // Check whether the user account is still active.
+    // Revalidate user account status and database role on every request (AUTH-01).
     options.Events = new JwtBearerEvents
     {
         OnTokenValidated = async context =>
@@ -224,12 +224,120 @@ builder.Services.AddAuthentication(options =>
             var userRepository = context.HttpContext.RequestServices
                 .GetRequiredService<IUserRepository>();
 
-            var user = await userRepository.GetByIdAsync(userId);
+            var logger = context.HttpContext.RequestServices
+                .GetService<ILoggerFactory>()?
+                .CreateLogger("Ecommerce.Security.Authentication");
+
+            Ecommerce.Core.Entities.User? user;
+            try
+            {
+                user = await userRepository.GetByIdAsync(userId);
+            }
+            catch (Exception ex)
+            {
+                logger?.LogError(
+                    ex,
+                    "Database error while validating authentication token for user {UserId}.",
+                    userId);
+                context.Fail("An error occurred while validating user credentials.");
+                return;
+            }
 
             if (user is null || !user.IsActive || user.IsDeleted)
             {
-                context.Fail(
-                    "User account is inactive or unavailable.");
+                context.Fail("User account is inactive or unavailable.");
+                return;
+            }
+
+            // Canonicalize and validate database role
+            var rawRole = user.Role?.Trim();
+            string canonicalRole;
+
+            if (string.Equals(rawRole, "Admin", StringComparison.OrdinalIgnoreCase))
+            {
+                canonicalRole = "Admin";
+            }
+            else if (string.Equals(rawRole, "Customer", StringComparison.OrdinalIgnoreCase))
+            {
+                canonicalRole = "Customer";
+            }
+            else
+            {
+                logger?.LogWarning(
+                    "Authentication rejected for user {UserId}: unrecognized or invalid database role '{Role}'.",
+                    userId,
+                    user.Role);
+
+                if (context.Principal?.Identities != null)
+                {
+                    foreach (var identity in context.Principal.Identities)
+                    {
+                        var roleType = !string.IsNullOrWhiteSpace(identity.RoleClaimType)
+                            ? identity.RoleClaimType
+                            : ClaimTypes.Role;
+
+                        var toRemove = identity.Claims
+                            .Where(c => c.Type == roleType ||
+                                        c.Type == ClaimTypes.Role ||
+                                        c.Type == "role" ||
+                                        c.Type == "roles" ||
+                                        c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
+                            .ToList();
+
+                        foreach (var c in toRemove)
+                        {
+                            identity.RemoveClaim(c);
+                        }
+                    }
+                }
+
+                context.Fail("User account role is invalid.");
+                return;
+            }
+
+            // Replace stale JWT role claims with fresh database role
+            var identities = context.Principal?.Identities.OfType<ClaimsIdentity>().ToList();
+            if (identities == null || identities.Count == 0)
+            {
+                context.Fail("Invalid user identity.");
+                return;
+            }
+
+            bool staleRoleDetected = false;
+
+            foreach (var identity in identities)
+            {
+                var roleClaimType = !string.IsNullOrWhiteSpace(identity.RoleClaimType)
+                    ? identity.RoleClaimType
+                    : ClaimTypes.Role;
+
+                var existingRoleClaims = identity.Claims
+                    .Where(c => c.Type == roleClaimType ||
+                                c.Type == ClaimTypes.Role ||
+                                c.Type == "role" ||
+                                c.Type == "roles" ||
+                                c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
+                    .ToList();
+
+                if (existingRoleClaims.Any(c => !string.Equals(c.Value, canonicalRole, StringComparison.Ordinal)))
+                {
+                    staleRoleDetected = true;
+                }
+
+                foreach (var claim in existingRoleClaims)
+                {
+                    identity.RemoveClaim(claim);
+                }
+
+                identity.AddClaim(new Claim(roleClaimType, canonicalRole));
+            }
+
+            if (staleRoleDetected)
+            {
+                logger?.LogWarning(
+                    "Security: Stale role claim replaced for user {UserId}. Fresh database role '{Role}' applied.",
+                    userId,
+                    canonicalRole);
             }
         }
     };
@@ -267,3 +375,5 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.Run();
+
+public partial class Program { }

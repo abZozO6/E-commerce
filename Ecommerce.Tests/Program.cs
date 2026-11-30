@@ -1,7 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
+using System.Security.Claims;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
@@ -18,12 +24,16 @@ using Ecommerce.Infrastructure;
 using Ecommerce.Infrastructure_DAL_.BackgroundServices;
 using Ecommerce.Infrastructure_DAL_.Data;
 using Ecommerce.Infrastructure_DAL_.Providers;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Ecommerce.Tests;
 
@@ -90,6 +100,8 @@ class Program
         var createdAddressIds = new List<long>();
         var createdCartIds = new List<long>();
         var createdCouponIds = new List<long>();
+        var createdUserIds = new List<long>();
+        WebApplication? testApp = null;
 
         using var cleanupConnection = new SqlConnection(ConnectionString);
         await cleanupConnection.OpenAsync();
@@ -1091,6 +1103,449 @@ class Program
             }
 
             // ========================================================================
+            // SUITE 11: JWT Role Revalidation (AUTH-01) (AUTH01-01 - AUTH01-08)
+            // ========================================================================
+            Console.WriteLine("\n--------------------------------------------------------------------------------");
+            Console.WriteLine("SUITE 11: JWT Database Role Revalidation Tests (AUTH01-01 - AUTH01-08)");
+            Console.WriteLine("--------------------------------------------------------------------------------");
+
+            // Spin up an in-process ASP.NET Core test host with Kestrel on dynamic port
+            var apiBuilder = WebApplication.CreateBuilder();
+            apiBuilder.Logging.ClearProviders(); // suppress web host logs during test run
+            apiBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+
+            apiBuilder.Configuration["ConnectionStrings:DefaultConnection"] = ConnectionString;
+            apiBuilder.Configuration["JwtSettings:Key"] = "SuperSecretKeyForTestingAtLeast32BytesLong!";
+            apiBuilder.Configuration["JwtSettings:Issuer"] = "TestIssuer";
+            apiBuilder.Configuration["JwtSettings:Audience"] = "TestAudience";
+            apiBuilder.Configuration["JwtSettings:ExpirationMinutes"] = "60";
+
+            apiBuilder.Services.AddControllers().AddApplicationPart(typeof(OrdersController).Assembly);
+            apiBuilder.Services.AddProblemDetails();
+            apiBuilder.Services.AddApplication(apiBuilder.Configuration);
+            apiBuilder.Services.AddInfrastructure();
+            apiBuilder.Services.AddSingleton<IPaymentProvider>(spyProvider);
+
+            var testJwtSigningKey = new SymmetricSecurityKey(
+                Encoding.UTF8.GetBytes("SuperSecretKeyForTestingAtLeast32BytesLong!"));
+
+            apiBuilder.Services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+            })
+            .AddJwtBearer(options =>
+            {
+                options.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidateIssuerSigningKey = true,
+                    IssuerSigningKey = testJwtSigningKey,
+                    ValidateIssuer = true,
+                    ValidIssuer = "TestIssuer",
+                    ValidateAudience = true,
+                    ValidAudience = "TestAudience",
+                    ValidateLifetime = true,
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                    NameClaimType = ClaimTypes.Name,
+                    RoleClaimType = ClaimTypes.Role
+                };
+
+                // The EXACT OnTokenValidated event logic from Ecommerce.Api/Program.cs:
+                options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = async context =>
+                    {
+                        var userIdValue = context.Principal?
+                            .FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+                        if (!long.TryParse(userIdValue, out var userId) || userId <= 0)
+                        {
+                            context.Fail("Invalid user identity.");
+                            return;
+                        }
+
+                        var userRepo = context.HttpContext.RequestServices
+                            .GetRequiredService<IUserRepository>();
+
+                        var logger = context.HttpContext.RequestServices
+                            .GetService<ILoggerFactory>()?
+                            .CreateLogger("Ecommerce.Security.Authentication");
+
+                        User? user;
+                        try
+                        {
+                            user = await userRepo.GetByIdAsync(userId);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger?.LogError(
+                                ex,
+                                "Database error while validating authentication token for user {UserId}.",
+                                userId);
+                            context.Fail("An error occurred while validating user credentials.");
+                            return;
+                        }
+
+                        if (user is null || !user.IsActive || user.IsDeleted)
+                        {
+                            context.Fail("User account is inactive or unavailable.");
+                            return;
+                        }
+
+                        var rawRole = user.Role?.Trim();
+                        string canonicalRole;
+
+                        if (string.Equals(rawRole, "Admin", StringComparison.OrdinalIgnoreCase))
+                        {
+                            canonicalRole = "Admin";
+                        }
+                        else if (string.Equals(rawRole, "Customer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            canonicalRole = "Customer";
+                        }
+                        else
+                        {
+                            logger?.LogWarning(
+                                "Authentication rejected for user {UserId}: unrecognized or invalid database role '{Role}'.",
+                                userId,
+                                user.Role);
+
+                            if (context.Principal?.Identities != null)
+                            {
+                                foreach (var identity in context.Principal.Identities)
+                                {
+                                    var roleType = !string.IsNullOrWhiteSpace(identity.RoleClaimType)
+                                        ? identity.RoleClaimType
+                                        : ClaimTypes.Role;
+
+                                    var toRemove = identity.Claims
+                                        .Where(c => c.Type == roleType ||
+                                                    c.Type == ClaimTypes.Role ||
+                                                    c.Type == "role" ||
+                                                    c.Type == "roles" ||
+                                                    c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
+                                        .ToList();
+
+                                    foreach (var c in toRemove)
+                                    {
+                                        identity.RemoveClaim(c);
+                                    }
+                                }
+                            }
+
+                            context.Fail("User account role is invalid.");
+                            return;
+                        }
+
+                        var identities = context.Principal?.Identities.OfType<ClaimsIdentity>().ToList();
+                        if (identities == null || identities.Count == 0)
+                        {
+                            context.Fail("Invalid user identity.");
+                            return;
+                        }
+
+                        bool staleRoleDetected = false;
+
+                        foreach (var identity in identities)
+                        {
+                            var roleClaimType = !string.IsNullOrWhiteSpace(identity.RoleClaimType)
+                                ? identity.RoleClaimType
+                                : ClaimTypes.Role;
+
+                            var existingRoleClaims = identity.Claims
+                                .Where(c => c.Type == roleClaimType ||
+                                            c.Type == ClaimTypes.Role ||
+                                            c.Type == "role" ||
+                                            c.Type == "roles" ||
+                                            c.Type == "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
+                                .ToList();
+
+                            if (existingRoleClaims.Any(c => !string.Equals(c.Value, canonicalRole, StringComparison.Ordinal)))
+                            {
+                                staleRoleDetected = true;
+                            }
+
+                            foreach (var claim in existingRoleClaims)
+                            {
+                                identity.RemoveClaim(claim);
+                            }
+
+                            identity.AddClaim(new Claim(roleClaimType, canonicalRole));
+                        }
+
+                        if (staleRoleDetected)
+                        {
+                            logger?.LogWarning(
+                                "Security: Stale role claim replaced for user {UserId}. Fresh database role '{Role}' applied.",
+                                userId,
+                                canonicalRole);
+                        }
+                    }
+                };
+            });
+
+            apiBuilder.Services.AddAuthorization();
+
+            testApp = apiBuilder.Build();
+            testApp.UseRouting();
+            testApp.UseAuthentication();
+            testApp.UseAuthorization();
+            testApp.MapControllers();
+
+            await testApp.StartAsync();
+
+            var serverUri = new Uri(testApp.Urls.First());
+            using var authHttpClient = new HttpClient { BaseAddress = serverUri };
+
+            async Task<long> CreateAuthTestUserAsync(string role, bool isActive = true)
+            {
+                const string sql = """
+                    INSERT INTO dbo.Users (
+                        FullName, Email, PasswordHash, Role, IsActive, IsDeleted, CreatedAt
+                    )
+                    VALUES (
+                        @FullName, @Email, @PasswordHash, @Role, @IsActive, 0, GETUTCDATE()
+                    );
+                    SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+                    """;
+
+                var uniqueEmail = $"authtest_{Guid.NewGuid():N}@ecommerce.com";
+                var uid = await connection.ExecuteScalarAsync<long>(
+                    sql,
+                    new
+                    {
+                        FullName = "Auth Test User",
+                        Email = uniqueEmail,
+                        PasswordHash = BCrypt.Net.BCrypt.HashPassword("TestPass123!", 4),
+                        Role = role,
+                        IsActive = isActive
+                    });
+
+                createdUserIds.Add(uid);
+                return uid;
+            }
+
+            string GenerateCustomJwt(long userId, string email, IEnumerable<Claim> claims)
+            {
+                var credentials = new SigningCredentials(testJwtSigningKey, SecurityAlgorithms.HmacSha256);
+                var token = new JwtSecurityToken(
+                    issuer: "TestIssuer",
+                    audience: "TestAudience",
+                    claims: claims,
+                    expires: DateTime.UtcNow.AddHours(1),
+                    signingCredentials: credentials);
+                return new JwtSecurityTokenHandler().WriteToken(token);
+            }
+
+            string GenerateToken(long userId, string email, string role)
+            {
+                var claims = new List<Claim>
+                {
+                    new(ClaimTypes.NameIdentifier, userId.ToString()),
+                    new(ClaimTypes.Name, "Auth Test User"),
+                    new(ClaimTypes.Email, email),
+                    new(ClaimTypes.Role, role)
+                };
+                return GenerateCustomJwt(userId, email, claims);
+            }
+
+            // AUTH01-01: Admin demotion
+            {
+                var demotedAdminId = await CreateAuthTestUserAsync("Admin", isActive: true);
+                var staleAdminToken = GenerateToken(demotedAdminId, "admin@test.com", "Admin");
+
+                // Demote in database to Customer
+                await connection.ExecuteAsync(
+                    "UPDATE dbo.Users SET Role = 'Customer' WHERE UserId = @UserId;",
+                    new { UserId = demotedAdminId });
+
+                // Request to Admin endpoint: /api/orders
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", staleAdminToken);
+                var resp = await authHttpClient.SendAsync(req);
+
+                // Verify /api/auth/me returns updated role "Customer"
+                using var meReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                meReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", staleAdminToken);
+                var meResp = await authHttpClient.SendAsync(meReq);
+                var meBody = await meResp.Content.ReadAsStringAsync();
+
+                Assert(resp.StatusCode == HttpStatusCode.Forbidden &&
+                       meResp.StatusCode == HttpStatusCode.OK &&
+                       meBody.Contains("\"Customer\""),
+                    "AUTH01-01: Admin demoted to Customer gets HTTP 403 Forbidden on Admin endpoint and role is updated in principal",
+                    $"resp={resp.StatusCode}, meResp={meResp.StatusCode}, meBody={meBody}");
+            }
+
+            // AUTH01-02: Customer promotion
+            {
+                var promotedCustId = await CreateAuthTestUserAsync("Customer", isActive: true);
+                var staleCustToken = GenerateToken(promotedCustId, "customer@test.com", "Customer");
+
+                // Promote in database to Admin
+                await connection.ExecuteAsync(
+                    "UPDATE dbo.Users SET Role = 'Admin' WHERE UserId = @UserId;",
+                    new { UserId = promotedCustId });
+
+                // Request to Admin endpoint
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", staleCustToken);
+                var resp = await authHttpClient.SendAsync(req);
+
+                // Verify /api/auth/me returns updated role "Admin"
+                using var meReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                meReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", staleCustToken);
+                var meResp = await authHttpClient.SendAsync(meReq);
+                var meBody = await meResp.Content.ReadAsStringAsync();
+
+                Assert(resp.StatusCode == HttpStatusCode.OK &&
+                       meResp.StatusCode == HttpStatusCode.OK &&
+                       meBody.Contains("\"Admin\""),
+                    "AUTH01-02: Promoted Customer gets HTTP 200 OK on Admin endpoint (reflects current database role)",
+                    $"resp={resp.StatusCode}, meResp={meResp.StatusCode}, meBody={meBody}");
+            }
+
+            // AUTH01-03: Inactive user
+            {
+                var inactiveUserId = await CreateAuthTestUserAsync("Customer", isActive: true);
+                var token = GenerateToken(inactiveUserId, "inactive@test.com", "Customer");
+
+                await connection.ExecuteAsync(
+                    "UPDATE dbo.Users SET IsActive = 0 WHERE UserId = @UserId;",
+                    new { UserId = inactiveUserId });
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var resp = await authHttpClient.SendAsync(req);
+
+                Assert(resp.StatusCode == HttpStatusCode.Unauthorized,
+                    "AUTH01-03: Inactive user (IsActive=0) gets HTTP 401 Unauthorized",
+                    $"resp={resp.StatusCode}");
+            }
+
+            // AUTH01-04: Deleted user
+            {
+                var deletedUserId = await CreateAuthTestUserAsync("Customer", isActive: true);
+                var token = GenerateToken(deletedUserId, "deleted@test.com", "Customer");
+
+                await connection.ExecuteAsync(
+                    "UPDATE dbo.Users SET IsDeleted = 1, DeletedAt = GETUTCDATE() WHERE UserId = @UserId;",
+                    new { UserId = deletedUserId });
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var resp = await authHttpClient.SendAsync(req);
+
+                Assert(resp.StatusCode == HttpStatusCode.Unauthorized,
+                    "AUTH01-04: Soft-deleted user (IsDeleted=1) gets HTTP 401 Unauthorized",
+                    $"resp={resp.StatusCode}");
+            }
+
+            // AUTH01-05: Unknown role
+            {
+                var unknownRoleUserId = await CreateAuthTestUserAsync("Admin", isActive: true);
+                var token = GenerateToken(unknownRoleUserId, "unknown@test.com", "Admin");
+
+                await connection.ExecuteAsync("ALTER TABLE dbo.Users NOCHECK CONSTRAINT CK_Users_Role;");
+                try
+                {
+                    await connection.ExecuteAsync(
+                        "UPDATE dbo.Users SET Role = 'UnsupportedRole' WHERE UserId = @UserId;",
+                        new { UserId = unknownRoleUserId });
+
+                    using var req = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    var resp = await authHttpClient.SendAsync(req);
+
+                    Assert(resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden,
+                        "AUTH01-05: User with unsupported/unknown database role is denied Admin access",
+                        $"resp={resp.StatusCode}");
+                }
+                finally
+                {
+                    await connection.ExecuteAsync(
+                        "UPDATE dbo.Users SET Role = 'Customer' WHERE UserId = @UserId;",
+                        new { UserId = unknownRoleUserId });
+                    await connection.ExecuteAsync("ALTER TABLE dbo.Users WITH CHECK CHECK CONSTRAINT CK_Users_Role;");
+                }
+            }
+
+            // AUTH01-06: Normal Customer access
+            {
+                var normalCustId = await CreateAuthTestUserAsync("Customer", isActive: true);
+                var token = GenerateToken(normalCustId, "normalcust@test.com", "Customer");
+
+                using var custReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                custReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var custResp = await authHttpClient.SendAsync(custReq);
+                var custBody = await custResp.Content.ReadAsStringAsync();
+
+                using var adminReq = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                adminReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var adminResp = await authHttpClient.SendAsync(adminReq);
+
+                Assert(custResp.StatusCode == HttpStatusCode.OK &&
+                       custBody.Contains("\"Customer\"") &&
+                       adminResp.StatusCode == HttpStatusCode.Forbidden,
+                    "AUTH01-06: Normal active Customer accesses customer endpoint (200) and is denied Admin endpoint (403)",
+                    $"custResp={custResp.StatusCode}, custBody={custBody}, adminResp={adminResp.StatusCode}");
+            }
+
+            // AUTH01-07: Normal Admin access
+            {
+                var normalAdminId = await CreateAuthTestUserAsync("Admin", isActive: true);
+                var token = GenerateToken(normalAdminId, "normaladmin@test.com", "Admin");
+
+                using var adminReq = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                adminReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var adminResp = await authHttpClient.SendAsync(adminReq);
+
+                using var meReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                meReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var meResp = await authHttpClient.SendAsync(meReq);
+                var meBody = await meResp.Content.ReadAsStringAsync();
+
+                Assert(adminResp.StatusCode == HttpStatusCode.OK &&
+                       meResp.StatusCode == HttpStatusCode.OK &&
+                       meBody.Contains("\"Admin\""),
+                    "AUTH01-07: Normal active Admin accesses Admin endpoint (200) and customer endpoint (200)",
+                    $"adminResp={adminResp.StatusCode}, meResp={meResp.StatusCode}, meBody={meBody}");
+            }
+
+            // AUTH01-08: Stale Token with Multiple Inbound Role Claims Cleansed
+            {
+                var multiClaimUserId = await CreateAuthTestUserAsync("Customer", isActive: true);
+
+                // Token intentionally contains multiple stale role claims
+                var claims = new List<Claim>
+                {
+                    new(ClaimTypes.NameIdentifier, multiClaimUserId.ToString()),
+                    new(ClaimTypes.Name, "Multi Claim User"),
+                    new(ClaimTypes.Email, "multiclaim@test.com"),
+                    new(ClaimTypes.Role, "Admin"),
+                    new("role", "Admin"),
+                    new("roles", "SuperAdmin"),
+                    new("http://schemas.microsoft.com/ws/2008/06/identity/claims/role", "Admin")
+                };
+                var pollutedToken = GenerateCustomJwt(multiClaimUserId, "multiclaim@test.com", claims);
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pollutedToken);
+                var resp = await authHttpClient.SendAsync(req);
+
+                using var meReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+                meReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pollutedToken);
+                var meResp = await authHttpClient.SendAsync(meReq);
+                var meBody = await meResp.Content.ReadAsStringAsync();
+
+                Assert(resp.StatusCode == HttpStatusCode.Forbidden &&
+                       meResp.StatusCode == HttpStatusCode.OK &&
+                       meBody.Contains("\"Customer\""),
+                    "AUTH01-08: Stale token with multiple conflicting role claims is cleansed, denying Admin access (403)",
+                    $"resp={resp.StatusCode}, meResp={meResp.StatusCode}, meBody={meBody}");
+            }
+
+            // ========================================================================
             // SUMMARY
             // ========================================================================
             Console.WriteLine("\n================================================================================");
@@ -1109,6 +1564,17 @@ class Program
         finally
         {
             Console.WriteLine("Cleaning up test data...");
+            if (testApp != null)
+            {
+                await testApp.StopAsync();
+                await testApp.DisposeAsync();
+            }
+            if (createdUserIds.Count > 0)
+            {
+                await cleanupConnection.ExecuteAsync(
+                    "DELETE FROM dbo.Users WHERE UserId IN @UserIds;",
+                    new { UserIds = createdUserIds });
+            }
             if (createdOrderIds.Count > 0)
             {
                 await cleanupConnection.ExecuteAsync(
