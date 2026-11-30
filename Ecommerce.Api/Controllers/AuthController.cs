@@ -27,19 +27,8 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("Register")]
     public async Task<IActionResult> Register(RegisterDto dto)
     {
-        try
-        {
-            var result = await _authService.RegisterAsync(dto);
-            return StatusCode(StatusCodes.Status201Created, result);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(new { message = ex.Message });
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(new { message = ex.Message });
-        }
+        var result = await _authService.RegisterAsync(dto);
+        return StatusCode(StatusCodes.Status201Created, result);
     }
 
     /// <summary>
@@ -50,15 +39,8 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("Login")]
     public async Task<IActionResult> Login(LoginDto dto)
     {
-        try
-        {
-            var result = await _authService.LoginAsync(dto);
-            return Ok(result);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return Unauthorized(new { message = "Invalid email or password." });
-        }
+        var result = await _authService.LoginAsync(dto);
+        return Ok(result);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Core.Options;
 using Microsoft.Extensions.Logging;
@@ -120,35 +121,35 @@ public class PaymentService : IPaymentService
         var order = await _orderRepository.GetByIdAsync(orderId);
 
         if (order is null)
-            throw new InvalidOperationException("Order was not found.");
+            throw new NotFoundException($"Order {orderId} was not found.");
 
         if (order.UserId != userId)
-            throw new UnauthorizedAccessException(
+            throw new ForbiddenException(
                 "You are not allowed to pay for this order.");
 
         if (string.Equals(order.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "Cannot pay for a cancelled order.");
 
         if (string.Equals(order.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "This order has already been paid.");
 
         if (string.Equals(order.PaymentStatus, "Refunded", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(order.PaymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "This order has already been refunded.");
 
         if (Order.IsCashOnDelivery(order.PaymentMethod))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "Online payment cannot be initiated for a Cash on Delivery order.");
 
         if (!IsProviderCompatible(order.PaymentMethod, provider))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 $"Payment provider '{provider}' is not compatible with order payment method '{order.PaymentMethod}'.");
 
         if (order.TotalAmount <= 0)
-            throw new InvalidOperationException(
+            throw new ValidationException(
                 "Order amount must be greater than zero.");
 
         var expiresAtUtc = _expirationOptions.CalculateExpiresAtUtc(order.PaymentMethod, DateTime.UtcNow);
@@ -160,8 +161,17 @@ public class PaymentService : IPaymentService
             currency: "USD");
 
         if (!session.Success)
-            throw new InvalidOperationException(
-                $"Payment provider could not create a session: {session.ErrorMessage}");
+        {
+            _logger.LogError(
+                "Payment provider '{Provider}' failed to create session for order {OrderId}. Provider error: {ProviderError}",
+                provider,
+                orderId,
+                session.ErrorMessage);
+
+            throw new PaymentProviderException(
+                "Payment provider session creation failed.",
+                session.ErrorMessage);
+        }
 
         var payment = new Payment
         {
@@ -262,7 +272,7 @@ public class PaymentService : IPaymentService
         var verification = await _paymentProvider.VerifyNotificationAsync(payload, signature);
 
         if (!verification.IsVerified)
-            throw new UnauthorizedAccessException(
+            throw new UnauthorizedException(
                 verification.ErrorMessage ?? "Webhook signature verification failed.");
 
         long paymentId;
@@ -423,11 +433,11 @@ public class PaymentService : IPaymentService
             return PaymentStatusUpdateResult.NotFound;
 
         if (!string.Equals(payment.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 $"Only Succeeded payments can be refunded. Current status: '{payment.Status}'.");
 
         if (string.IsNullOrWhiteSpace(payment.ProviderReference))
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "Payment has no provider reference. Cannot issue a refund.");
 
         // Call the provider first. If this fails, nothing is committed to the DB.
@@ -436,8 +446,16 @@ public class PaymentService : IPaymentService
             payment.Amount);
 
         if (!refundResult.Success)
-            throw new InvalidOperationException(
-                $"Payment provider refused the refund: {refundResult.ErrorMessage}");
+        {
+            _logger.LogError(
+                "Payment provider refused refund for payment {PaymentId}. Provider error: {ProviderError}",
+                paymentId,
+                refundResult.ErrorMessage);
+
+            throw new PaymentProviderException(
+                "Payment provider refused the refund.",
+                refundResult.ErrorMessage);
+        }
 
         // Record the state change atomically with the audit log entry.
         var refundReason = string.IsNullOrWhiteSpace(refundResult.RefundReference)

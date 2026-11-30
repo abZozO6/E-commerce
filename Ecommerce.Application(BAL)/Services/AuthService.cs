@@ -5,6 +5,7 @@ using BCrypt.Net;
 using Ecommerce.Application_BAL_.DTOs.Auth;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 
 namespace Ecommerce.Application_BAL_.Services;
@@ -39,7 +40,7 @@ public class AuthService : IAuthService
 
         if (await _userRepository.EmailExistsAsync(email))
         {
-            throw new InvalidOperationException(
+            throw new ConflictException(
                 "An account with this email already exists.");
         }
 
@@ -83,7 +84,7 @@ public class AuthService : IAuthService
             user.IsDeleted ||
             !user.IsActive)
         {
-            throw new UnauthorizedAccessException(
+            throw new UnauthorizedException(
                 "Invalid email or password.");
         }
 
@@ -91,7 +92,7 @@ public class AuthService : IAuthService
         if (user.LockoutEnd.HasValue &&
             user.LockoutEnd.Value > DateTime.UtcNow)
         {
-            throw new UnauthorizedAccessException(
+            throw new UnauthorizedException(
                 "Invalid email or password.");
         }
 
@@ -116,7 +117,7 @@ public class AuthService : IAuthService
                 MaxFailedLoginAttempts,
                 LockoutDurationMinutes);
 
-            throw new UnauthorizedAccessException(
+            throw new UnauthorizedException(
                 "Invalid email or password.");
         }
 
@@ -128,7 +129,7 @@ public class AuthService : IAuthService
 
         if (!attemptsReset)
         {
-            throw new UnauthorizedAccessException(
+            throw new UnauthorizedException(
                 "Invalid email or password.");
         }
 

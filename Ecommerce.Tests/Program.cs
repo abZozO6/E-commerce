@@ -22,20 +22,65 @@ using Ecommerce.Core.Interfaces;
 using Ecommerce.Core.Options;
 using Ecommerce.Infrastructure;
 using Ecommerce.Infrastructure_DAL_.BackgroundServices;
+using System.Text.Json;
+using Ecommerce.API.Middleware;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Infrastructure_DAL_.Data;
 using Ecommerce.Infrastructure_DAL_.Providers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Ecommerce.Tests;
+
+sealed class TestLoggerProvider : ILoggerProvider
+{
+    private readonly List<string> _logs;
+    public TestLoggerProvider(List<string> logs) => _logs = logs;
+    public ILogger CreateLogger(string categoryName) => new TestLogger(_logs, categoryName);
+    public void Dispose() { }
+}
+
+sealed class TestLogger : ILogger
+{
+    private readonly List<string> _logs;
+    private readonly string _category;
+    public TestLogger(List<string> logs, string category) { _logs = logs; _category = category; }
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        lock (_logs)
+        {
+            _logs.Add($"[{logLevel}] [{_category}] {formatter(state, exception)} {(exception != null ? exception.ToString() : "")}");
+        }
+    }
+}
+
+sealed class SimulatedDbException : System.Data.Common.DbException
+{
+    public SimulatedDbException(string message) : base(message) { }
+}
+
+sealed class FakeHostEnvironment : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = Environments.Production;
+    public string ApplicationName { get; set; } = "Ecommerce.Api";
+    public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+    public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = null!;
+}
 
 sealed class SpyPaymentProvider : IPaymentProvider
 {
@@ -1110,8 +1155,10 @@ class Program
             Console.WriteLine("--------------------------------------------------------------------------------");
 
             // Spin up an in-process ASP.NET Core test host with Kestrel on dynamic port
+            var capturedErrorLogs = new List<string>();
             var apiBuilder = WebApplication.CreateBuilder();
             apiBuilder.Logging.ClearProviders(); // suppress web host logs during test run
+            apiBuilder.Logging.AddProvider(new TestLoggerProvider(capturedErrorLogs));
             apiBuilder.WebHost.UseUrls("http://127.0.0.1:0");
 
             apiBuilder.Configuration["ConnectionStrings:DefaultConnection"] = ConnectionString;
@@ -1122,6 +1169,12 @@ class Program
 
             apiBuilder.Services.AddControllers().AddApplicationPart(typeof(OrdersController).Assembly);
             apiBuilder.Services.AddProblemDetails();
+            apiBuilder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+            apiBuilder.Services.AddRateLimiter(options =>
+            {
+                options.AddPolicy("Login", _ => RateLimitPartition.GetNoLimiter("none"));
+                options.AddPolicy("Register", _ => RateLimitPartition.GetNoLimiter("none"));
+            });
             apiBuilder.Services.AddApplication(apiBuilder.Configuration);
             apiBuilder.Services.AddInfrastructure();
             apiBuilder.Services.AddSingleton<IPaymentProvider>(spyProvider);
@@ -1287,10 +1340,62 @@ class Program
             apiBuilder.Services.AddAuthorization();
 
             testApp = apiBuilder.Build();
+            testApp.UseExceptionHandler();
             testApp.UseRouting();
+            testApp.UseRateLimiter();
             testApp.UseAuthentication();
             testApp.UseAuthorization();
             testApp.MapControllers();
+
+            // API-03 Test Endpoints for Global Exception Handling
+            testApp.MapGet("/api/test-errors/unexpected", () =>
+            {
+                throw new InvalidProgramException("Simulated unexpected crash in application logic.");
+            });
+            testApp.MapGet("/api/test-errors/validation", () =>
+            {
+                throw new ValidationException("Customer email address is malformed.");
+            });
+            testApp.MapGet("/api/test-errors/argument-null", () =>
+            {
+                throw new ArgumentNullException("phoneNumber", "Phone number is required.");
+            });
+            testApp.MapGet("/api/test-errors/notfound", () =>
+            {
+                throw new NotFoundException("Product with ID 999 was not found.");
+            });
+            testApp.MapGet("/api/test-errors/conflict", () =>
+            {
+                throw new ConflictException("Coupon code 'SAVE20' is already active.");
+            });
+            testApp.MapGet("/api/test-errors/unauthorized", () =>
+            {
+                throw new UnauthorizedException("API authentication token has expired.");
+            });
+            testApp.MapGet("/api/test-errors/forbidden", () =>
+            {
+                throw new ForbiddenException("You are not allowed to modify orders of other customers.");
+            });
+            testApp.MapGet("/api/test-errors/generic-unauthorized-access", () =>
+            {
+                throw new UnauthorizedAccessException("Generic operating system file access denied.");
+            });
+            testApp.MapGet("/api/test-errors/payment-provider-failure", () =>
+            {
+                throw new PaymentProviderException(
+                    "Payment provider session creation failed.",
+                    "Raw Secret Provider Payload Error: card_declined_fraud_risk_score_99");
+            });
+            testApp.MapGet("/api/test-errors/database", () =>
+            {
+                throw new SimulatedDbException("SQL Server connection pool exhausted.");
+            });
+            testApp.MapGet("/api/test-errors/nested-database-in-invalid-op", () =>
+            {
+                throw new InvalidOperationException("High level service failed.",
+                    new Exception("Repository layer wrapper",
+                        new SimulatedDbException("Timeout expired contacting SQL Server.")));
+            });
 
             await testApp.StartAsync();
 
@@ -1543,6 +1648,315 @@ class Program
                        meBody.Contains("\"Customer\""),
                     "AUTH01-08: Stale token with multiple conflicting role claims is cleansed, denying Admin access (403)",
                     $"resp={resp.StatusCode}, meResp={meResp.StatusCode}, meBody={meBody}");
+            }
+
+            // ========================================================================
+            // SUITE 12: GLOBAL EXCEPTION HANDLING (API-03) (EX01 - EX18)
+            // ========================================================================
+            Console.WriteLine("\n--------------------------------------------------------------------------------");
+            Console.WriteLine("SUITE 12: Global Exception Handling & RFC 7807 ProblemDetails (EX01 - EX18)");
+            Console.WriteLine("--------------------------------------------------------------------------------");
+
+            // Helper to parse and validate RFC 7807 ProblemDetails JSON
+            static bool ValidateProblemDetails(
+                string json,
+                int expectedStatus,
+                string? expectedTitle,
+                string? expectedDetailSubstring,
+                out string? traceId)
+            {
+                traceId = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+
+                    if (!root.TryGetProperty("status", out var s) || s.GetInt32() != expectedStatus) return false;
+                    if (expectedTitle != null)
+                    {
+                        if (!root.TryGetProperty("title", out var t) || !string.Equals(t.GetString(), expectedTitle, StringComparison.OrdinalIgnoreCase)) return false;
+                    }
+                    if (!root.TryGetProperty("type", out var type) || !type.GetString()!.StartsWith("https://tools.ietf.org/html/rfc9110")) return false;
+                    if (expectedDetailSubstring != null)
+                    {
+                        if (!root.TryGetProperty("detail", out var d) || !d.GetString()!.Contains(expectedDetailSubstring)) return false;
+                    }
+
+                    // TraceId check
+                    if (root.TryGetProperty("traceId", out var tid)) traceId = tid.GetString();
+                    else if (root.TryGetProperty("extensions", out var ext) && ext.TryGetProperty("traceId", out var extTid)) traceId = extTid.GetString();
+
+                    return !string.IsNullOrWhiteSpace(traceId);
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            // EX01: Unexpected exception -> 500 Internal Server Error with RFC 7807 ProblemDetails & traceId
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/unexpected");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.InternalServerError &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 500, "Internal Server Error", null, out var tid);
+                Assert(valid, "EX01: Unexpected exception returns HTTP 500 with RFC 7807 ProblemDetails and traceId", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX02: Validation exception (ValidationException) -> 400 Bad Request
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/validation");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.BadRequest &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 400, "Bad Request", "Customer email address is malformed.", out _);
+                Assert(valid, "EX02: ValidationException returns HTTP 400 Bad Request with sanitized message", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX03: ArgumentNullException -> 400 Bad Request with parameter info
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/argument-null");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.BadRequest &&
+                             ValidateProblemDetails(body, 400, "Bad Request", "phoneNumber", out _);
+                Assert(valid, "EX03: ArgumentNullException returns HTTP 400 Bad Request with clean parameter info", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX04: Not Found exception (NotFoundException) -> 404 Not Found
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/notfound");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.NotFound &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 404, "Not Found", "Product with ID 999 was not found.", out _);
+                Assert(valid, "EX04: NotFoundException returns HTTP 404 Not Found with RFC 7807 ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX05: Conflict exception (ConflictException) -> 409 Conflict
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/conflict");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.Conflict &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 409, "Conflict", "Coupon code 'SAVE20' is already active.", out _);
+                Assert(valid, "EX05: ConflictException returns HTTP 409 Conflict with RFC 7807 ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX06: Unauthorized exception (UnauthorizedException) -> 401 Unauthorized
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/unauthorized");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.Unauthorized &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 401, "Unauthorized", "API authentication token has expired.", out _);
+                Assert(valid, "EX06: UnauthorizedException returns HTTP 401 Unauthorized with RFC 7807 ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX07: Forbidden exception (ForbiddenException) -> 403 Forbidden
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/forbidden");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.Forbidden &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 403, "Forbidden", "You are not allowed to modify orders of other customers.", out _);
+                Assert(valid, "EX07: ForbiddenException returns HTTP 403 Forbidden with RFC 7807 ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX08: Generic UnauthorizedAccessException -> 403 Forbidden (NOT 401) with ProblemDetails
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/generic-unauthorized-access");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.Forbidden &&
+                             resp.StatusCode != HttpStatusCode.Unauthorized &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 403, "Forbidden", "Generic operating system file access denied.", out _);
+                Assert(valid, "EX08: Generic UnauthorizedAccessException is mapped to HTTP 403 Forbidden (not 401)", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX09: Payment provider session failure -> 502 Bad Gateway (NOT 409) and hides provider diagnostic details
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/payment-provider-failure");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.BadGateway &&
+                             resp.StatusCode != HttpStatusCode.Conflict &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 502, "Bad Gateway", "The payment provider was unable to process the transaction. Please try again later.", out _) &&
+                             !body.Contains("card_declined_fraud_risk_score_99"); // Raw provider payload must NOT leak
+                Assert(valid, "EX09: PaymentProviderException returns HTTP 502 Bad Gateway (not 409) with safe client message", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX10: Database/Infrastructure failure is mapped to 500 and NEVER misclassified as 409
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/database");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.InternalServerError &&
+                             resp.StatusCode != HttpStatusCode.Conflict &&
+                             ValidateProblemDetails(body, 500, "Internal Server Error", null, out _);
+                Assert(valid, "EX10: Database/infrastructure exception is mapped to HTTP 500 (never misclassified as 409)", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX11: Nested SQL exception wrapped in InvalidOperationException -> 500 ProblemDetails (NOT 409)
+            {
+                using var resp = await authHttpClient.GetAsync("/api/test-errors/nested-database-in-invalid-op");
+                var body = await resp.Content.ReadAsStringAsync();
+                bool valid = resp.StatusCode == HttpStatusCode.InternalServerError &&
+                             resp.StatusCode != HttpStatusCode.Conflict &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 500, "Internal Server Error", null, out _);
+                Assert(valid, "EX11: Nested SQL exception wrapped in InvalidOperationException is mapped to HTTP 500 (not 409)", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX12: AuthController Register with invalid input -> 400 Bad Request with RFC 7807 ProblemDetails
+            {
+                var invalidDto = new { FullName = "", Email = "invalid-email-format", Password = "123" };
+                using var req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/register");
+                req.Content = new StringContent(JsonSerializer.Serialize(invalidDto), Encoding.UTF8, "application/json");
+                using var resp = await authHttpClient.SendAsync(req);
+                var body = await resp.Content.ReadAsStringAsync();
+
+                bool valid = resp.StatusCode == HttpStatusCode.BadRequest &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 400, null, null, out _);
+                Assert(valid, "EX12: AuthController Register with invalid input returns HTTP 400 Bad Request with ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX13: AuthController Register with duplicate email -> 409 Conflict with RFC 7807 ProblemDetails
+            {
+                var uniqueEmail = $"audit-dup-{Guid.NewGuid():N}@test.com";
+                var validDto = new { FullName = "Duplicate Test User", Email = uniqueEmail, Password = "SecurePassword123!" };
+
+                // First registration succeeds
+                using var req1 = new HttpRequestMessage(HttpMethod.Post, "/api/auth/register");
+                req1.Content = new StringContent(JsonSerializer.Serialize(validDto), Encoding.UTF8, "application/json");
+                using var resp1 = await authHttpClient.SendAsync(req1);
+                var body1 = await resp1.Content.ReadAsStringAsync();
+                using var doc1 = JsonDocument.Parse(body1);
+                if (doc1.RootElement.TryGetProperty("userId", out var uid))
+                {
+                    createdUserIds.Add(uid.GetInt64());
+                }
+
+                // Second registration with duplicate email -> 409 Conflict
+                using var req2 = new HttpRequestMessage(HttpMethod.Post, "/api/auth/register");
+                req2.Content = new StringContent(JsonSerializer.Serialize(validDto), Encoding.UTF8, "application/json");
+                using var resp2 = await authHttpClient.SendAsync(req2);
+                var body2 = await resp2.Content.ReadAsStringAsync();
+
+                bool valid = resp2.StatusCode == HttpStatusCode.Conflict &&
+                             resp2.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body2, 409, "Conflict", "already exists", out _);
+                Assert(valid, "EX13: AuthController Register with duplicate email returns HTTP 409 Conflict with ProblemDetails", $"status={resp2.StatusCode}, body={body2}");
+            }
+
+            // EX14: AuthController Login failure -> 401 Unauthorized with RFC 7807 ProblemDetails
+            {
+                var failDto = new { Email = "nonexistent-user@test.com", Password = "WrongPassword123!" };
+                using var req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login");
+                req.Content = new StringContent(JsonSerializer.Serialize(failDto), Encoding.UTF8, "application/json");
+                using var resp = await authHttpClient.SendAsync(req);
+                var body = await resp.Content.ReadAsStringAsync();
+
+                bool valid = resp.StatusCode == HttpStatusCode.Unauthorized &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 401, "Unauthorized", "Invalid email or password.", out _);
+                Assert(valid, "EX14: AuthController Login failure returns HTTP 401 Unauthorized with ProblemDetails", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX15: PaymentService missing order -> 404 Not Found with RFC 7807 ProblemDetails
+            {
+                var custToken = GenerateToken(customerUserId, "customer@test.com", "Customer");
+                using var req = new HttpRequestMessage(HttpMethod.Post, "/api/payments/order/999999999");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", custToken);
+                req.Content = new StringContent(
+                    JsonSerializer.Serialize(new CreatePaymentDto { Provider = "Simulator" }),
+                    Encoding.UTF8,
+                    "application/json");
+
+                using var resp = await authHttpClient.SendAsync(req);
+                var body = await resp.Content.ReadAsStringAsync();
+
+                bool valid = resp.StatusCode == HttpStatusCode.NotFound &&
+                             resp.StatusCode != HttpStatusCode.Conflict &&
+                             resp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                             ValidateProblemDetails(body, 404, "Not Found", "Order 999999999 was not found.", out _);
+
+                Assert(valid, "EX15: PaymentService missing order raises NotFoundException -> HTTP 404 ProblemDetails (not 409)", $"status={resp.StatusCode}, body={body}");
+            }
+
+            // EX16: Real Controller Endpoint IDOR triggers ForbiddenException -> 403 ProblemDetails
+            {
+                // Customer (11) tries to initiate payment on an order belonging to Admin (12)
+                var adminOrder = await CreateTestOrderAsync("Pending", "Pending", 150.00m, userId: adminUserId, paymentMethod: "Card");
+                createdOrderIds.Add(adminOrder);
+                var custToken = GenerateToken(customerUserId, "customer@test.com", "Customer");
+
+                using var idorReq = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/order/{adminOrder}");
+                idorReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", custToken);
+                idorReq.Content = new StringContent(
+                    JsonSerializer.Serialize(new CreatePaymentDto { Provider = "Simulator" }),
+                    Encoding.UTF8,
+                    "application/json");
+
+                using var idorResp = await authHttpClient.SendAsync(idorReq);
+                var idorBody = await idorResp.Content.ReadAsStringAsync();
+
+                bool validIdor = idorResp.StatusCode == HttpStatusCode.Forbidden &&
+                                 idorResp.Content.Headers.ContentType?.MediaType == "application/problem+json" &&
+                                 ValidateProblemDetails(idorBody, 403, "Forbidden", "You are not allowed to pay for this order.", out _);
+
+                Assert(validIdor, "EX16: Real PaymentsController IDOR raises ForbiddenException -> HTTP 403 RFC 7807 ProblemDetails", $"status={idorResp.StatusCode}, body={idorBody}");
+            }
+
+            // EX17: Production Security - No stack traces or internal secrets exposed in production mode
+            {
+                var prodEnv = new FakeHostEnvironment { EnvironmentName = Environments.Production };
+                var prodHandler = new GlobalExceptionHandler(
+                    testApp.Services.GetRequiredService<IProblemDetailsService>(),
+                    testApp.Services.GetRequiredService<ILogger<GlobalExceptionHandler>>(),
+                    prodEnv);
+
+                var httpCtx = new DefaultHttpContext();
+                httpCtx.Request.Path = "/api/secure-test";
+                httpCtx.Response.Body = new MemoryStream();
+
+                var secretEx = new Exception("INTERNAL_DB_PASSWORD=Secret_P@ssw0rd!; Server=10.0.0.1; at line 123 in DatabaseManager.cs");
+                await prodHandler.TryHandleAsync(httpCtx, secretEx, CancellationToken.None);
+
+                httpCtx.Response.Body.Seek(0, SeekOrigin.Begin);
+                using var reader = new StreamReader(httpCtx.Response.Body);
+                var prodJson = await reader.ReadToEndAsync();
+
+                bool isSafe = httpCtx.Response.StatusCode == 500 &&
+                              prodJson.Contains("An unexpected error occurred. Please try again later.") &&
+                              !prodJson.Contains("Secret_P@ssw0rd!") &&
+                              !prodJson.Contains("10.0.0.1") &&
+                              !prodJson.Contains("line 123") &&
+                              !prodJson.Contains("DatabaseManager.cs") &&
+                              !prodJson.Contains("stackTrace") &&
+                              !prodJson.Contains("StackTrace");
+
+                Assert(isSafe, "EX17: Production mode returns generic safe message; never exposes stack traces or secrets", $"prodJson={prodJson}");
+            }
+
+            // EX18: Server-side logging captures unhandled exceptions with TraceId & normal endpoints continue working
+            {
+                bool logFound = false;
+                lock (capturedErrorLogs)
+                {
+                    logFound = capturedErrorLogs.Any(l =>
+                        l.Contains("Unhandled server exception") &&
+                        l.Contains("TraceId"));
+                }
+                var adminToken = GenerateToken(adminUserId, "admin@test.com", "Admin");
+                using var validReq = new HttpRequestMessage(HttpMethod.Get, "/api/orders");
+                validReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+                using var validResp = await authHttpClient.SendAsync(validReq);
+
+                Assert(logFound && validResp.StatusCode == HttpStatusCode.OK,
+                    "EX18: Server-side ILogger captures exception details and existing API endpoints continue functioning normally",
+                    $"logFound={logFound}, normalStatus={validResp.StatusCode}");
             }
 
             // ========================================================================
