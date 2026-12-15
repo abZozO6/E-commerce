@@ -147,10 +147,20 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
         var expectedHeader = ComputeHmacHeader(payload);
         var expectedHex = expectedHeader["sha256=".Length..];
 
-        // Constant-time comparison to prevent timing attacks.
-        return CryptographicOperations.FixedTimeEquals(
-            Convert.FromHexString(receivedHex.ToUpperInvariant()),
-            Convert.FromHexString(expectedHex.ToUpperInvariant()));
+        if (receivedHex.Length != expectedHex.Length)
+            return false;
+
+        try
+        {
+            // Constant-time comparison to prevent timing attacks.
+            return CryptographicOperations.FixedTimeEquals(
+                Convert.FromHexString(receivedHex),
+                Convert.FromHexString(expectedHex));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static string ComputeHmacHeader(string payload)

@@ -29,5 +29,7 @@ namespace Ecommerce.Core.Entities
         public string CategoryName { get; set; } = string.Empty;
         public string? BrandName { get; set; }
         public string? ImageUrl { get; set; }
+        public double AverageRating { get; set; }
+        public int TotalReviews { get; set; }
     }
 }

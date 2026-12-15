@@ -1,4 +1,4 @@
-using System.Security.Claims;
+using Ecommerce.API.Extensions;
 using Ecommerce.Application_BAL_.DTOs.Payments;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Enums;
@@ -117,7 +117,7 @@ public class PaymentsController : ControllerBase
             {
                 message = "Payment already has the requested status. No changes were made."
             }),
-            _ => StatusCode(StatusCodes.Status500InternalServerError)
+            _ => Problem(detail: "An unexpected error occurred.", statusCode: StatusCodes.Status500InternalServerError)
         };
     }
 
@@ -142,19 +142,16 @@ public class PaymentsController : ControllerBase
                 message = "Cash on Delivery payment collected successfully."
             }),
             PaymentStatusUpdateResult.NotFound => NotFound(),
-            PaymentStatusUpdateResult.AlreadyPaid => Conflict(new
-            {
-                message = "Payment has already been collected for this order."
-            }),
-            PaymentStatusUpdateResult.IncompatiblePaymentMethod => Conflict(new
-            {
-                message = "Cash on Delivery collection is only valid for Cash on Delivery orders."
-            }),
-            PaymentStatusUpdateResult.InvalidState => Conflict(new
-            {
-                message = "Order or payment is not in an eligible state for COD collection."
-            }),
-            _ => StatusCode(StatusCodes.Status500InternalServerError)
+            PaymentStatusUpdateResult.AlreadyPaid => Problem(
+                detail: "Payment has already been collected for this order.",
+                statusCode: StatusCodes.Status409Conflict),
+            PaymentStatusUpdateResult.IncompatiblePaymentMethod => Problem(
+                detail: "Cash on Delivery collection is only valid for Cash on Delivery orders.",
+                statusCode: StatusCodes.Status409Conflict),
+            PaymentStatusUpdateResult.InvalidState => Problem(
+                detail: "Order or payment is not in an eligible state for COD collection.",
+                statusCode: StatusCodes.Status409Conflict),
+            _ => Problem(detail: "An unexpected error occurred.", statusCode: StatusCodes.Status500InternalServerError)
         };
     }
 
@@ -180,7 +177,7 @@ public class PaymentsController : ControllerBase
             {
                 message = "Payment is already marked as refunded."
             }),
-            _ => StatusCode(StatusCodes.Status500InternalServerError)
+            _ => Problem(detail: "An unexpected error occurred.", statusCode: StatusCodes.Status500InternalServerError)
         };
     }
 
@@ -215,10 +212,9 @@ public class PaymentsController : ControllerBase
 
         if (string.IsNullOrWhiteSpace(signature))
         {
-            return BadRequest(new
-            {
-                error = "Webhook signature header (X-Signature or X-Webhook-Signature) is missing."
-            });
+            return Problem(
+                detail: "Webhook signature header (X-Signature or X-Webhook-Signature) is missing.",
+                statusCode: StatusCodes.Status400BadRequest);
         }
 
         var success = await _paymentService.ProcessWebhookAsync(payload, signature);
@@ -234,8 +230,6 @@ public class PaymentsController : ControllerBase
     // Helpers
     // ==========================================
 
-    private bool TryGetUserId(out long userId)
-    {
-        return long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
-    }
+    private bool TryGetUserId(out long userId) =>
+        User.TryGetAuthenticatedUserId(out userId);
 }

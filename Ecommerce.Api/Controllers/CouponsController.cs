@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Ecommerce.Application_BAL_.DTOs.Coupons;
 using Ecommerce.Application_BAL_.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -17,19 +18,27 @@ public class CouponsController : ControllerBase
         _couponService = couponService;
     }
 
-    // POST: api/Coupons/validate?code=DISCOUNT&orderAmount=100
+    /// <summary>
+    /// Validates a coupon code against the supplied order amount.
+    /// </summary>
     [Authorize]
     [EnableRateLimiting("CouponValidation")]
     [HttpPost("validate")]
+    [ProducesResponseType(typeof(CouponValidationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<CouponValidationDto>> ValidateCoupon(
-        [FromQuery] string code,
-        [FromQuery] decimal orderAmount)
+        [FromQuery] [Required] [MaxLength(50)] string code,
+        [FromQuery] [Range(typeof(decimal), "0.01", "9999999999999999.99")] decimal orderAmount)
     {
         var result = await _couponService.ValidateCouponAsync(code, orderAmount);
         return Ok(result);
     }
 
-    // GET: api/Coupons
+    /// <summary>
+    /// Admin-only listing of all coupons.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet]
     public async Task<ActionResult<IEnumerable<CouponDto>>> GetAll()
@@ -38,7 +47,9 @@ public class CouponsController : ControllerBase
         return Ok(coupons);
     }
 
-    // GET: api/Coupons/5
+    /// <summary>
+    /// Admin-only lookup of a coupon by ID.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("{id:long}")]
     public async Task<ActionResult<CouponDto>> GetById(long id)
@@ -51,7 +62,9 @@ public class CouponsController : ControllerBase
         return Ok(coupon);
     }
 
-    // GET: api/Coupons/code/DISCOUNT
+    /// <summary>
+    /// Admin-only lookup of a coupon by code.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("code/{code}")]
     public async Task<ActionResult<CouponDto>> GetByCode(string code)
@@ -64,7 +77,9 @@ public class CouponsController : ControllerBase
         return Ok(coupon);
     }
 
-    // POST: api/Coupons
+    /// <summary>
+    /// Admin-only endpoint to create a new coupon.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPost]
     public async Task<ActionResult<CouponDto>> Create(CreateCouponDto dto)
@@ -78,7 +93,9 @@ public class CouponsController : ControllerBase
             coupon);
     }
 
-    // PUT: api/Coupons/5
+    /// <summary>
+    /// Admin-only endpoint to update an existing coupon.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}")]
     public async Task<IActionResult> Update(long id, UpdateCouponDto dto)
@@ -91,7 +108,9 @@ public class CouponsController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/Coupons/5
+    /// <summary>
+    /// Admin-only endpoint to delete an unused coupon.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpDelete("{id:long}")]
     public async Task<IActionResult> Delete(long id)

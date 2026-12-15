@@ -4,7 +4,10 @@ using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 
+using Ecommerce.API.Extensions;
 using Ecommerce.API.Middleware;
+using Ecommerce.API.Options;
+using Ecommerce.API.Serialization;
 using Ecommerce.Application_BAL_;
 using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Core.Interfaces;
@@ -22,9 +25,13 @@ var builder = WebApplication.CreateBuilder(args);
 // Controllers and Swagger
 // --------------------------------------------------
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
+    });
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddConfiguredSwagger();
 
 // --------------------------------------------------
 // Exception Handling
@@ -32,6 +39,12 @@ builder.Services.AddSwaggerGen();
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+// --------------------------------------------------
+// CORS
+// --------------------------------------------------
+
+builder.Services.AddConfiguredCors(builder.Configuration);
 
 // --------------------------------------------------
 // Application and Infrastructure
@@ -160,20 +173,7 @@ var jwtSettings = builder.Configuration
     .Get<JwtSettings>()
     ?? throw new InvalidOperationException("JWT settings are missing.");
 
-if (string.IsNullOrWhiteSpace(jwtSettings.Key) ||
-    Encoding.UTF8.GetByteCount(jwtSettings.Key) < 32)
-{
-    throw new InvalidOperationException(
-        "JWT signing key must be at least 32 bytes.");
-}
-
-if (string.IsNullOrWhiteSpace(jwtSettings.Issuer) ||
-    string.IsNullOrWhiteSpace(jwtSettings.Audience) ||
-    jwtSettings.ExpirationMinutes <= 0)
-{
-    throw new InvalidOperationException(
-        "JWT settings are invalid.");
-}
+jwtSettings.Validate();
 
 var signingKey = new SymmetricSecurityKey(
     Encoding.UTF8.GetBytes(jwtSettings.Key));
@@ -192,6 +192,7 @@ builder.Services.AddAuthentication(options =>
     {
         ValidateIssuerSigningKey = true,
         IssuerSigningKey = signingKey,
+        ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
 
         ValidateIssuer = true,
         ValidIssuer = jwtSettings.Issuer,
@@ -365,6 +366,8 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.UseRouting();
+
+app.UseCors(CorsSettings.PolicyName);
 
 // Rate Limiting must run before authentication.
 app.UseRateLimiter();

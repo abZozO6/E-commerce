@@ -58,9 +58,10 @@ public class AddressService : IAddressService
         var user = await _userRepository.GetByIdAsync(userId);
 
         if (user is null)
-        {
             throw new KeyNotFoundException("User was not found.");
-        }
+
+        if (user.IsDeleted || !user.IsActive)
+            throw new InvalidOperationException("User account is inactive or unavailable.");
 
         var address = new Address
         {

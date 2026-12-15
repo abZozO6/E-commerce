@@ -1,5 +1,7 @@
+using Ecommerce.Application_BAL_.DTOs.Common;
 using Ecommerce.Application_BAL_.DTOs.Products;
 using Ecommerce.Application_BAL_.Interfaces;
+using Ecommerce.Application_BAL_.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -16,37 +18,76 @@ public class ProductsController : ControllerBase
         _productService = productService;
     }
 
-    // GET: api/Products?categoryId=1&brandId=2&searchTerm=phone&minPrice=100&maxPrice=500
+    /// <summary>
+    /// Returns a paginated, filtered, and sorted public product catalog.
+    /// </summary>
+    [AllowAnonymous]
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<ProductDto>>> GetActiveFiltered(
+    [ProducesResponseType(typeof(PagedResult<ProductCardDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResult<ProductCardDto>>> GetCatalog(
         [FromQuery] long? categoryId = null,
         [FromQuery] long? brandId = null,
         [FromQuery] string? searchTerm = null,
         [FromQuery] decimal? minPrice = null,
-        [FromQuery] decimal? maxPrice = null)
+        [FromQuery] decimal? maxPrice = null,
+        [FromQuery] bool? inStock = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] int pageNumber = ProductService.DefaultPageNumber,
+        [FromQuery] int pageSize = ProductService.DefaultPageSize)
     {
-        var products = await _productService.GetActiveFilteredAsync(
+        var result = await _productService.GetCatalogAsync(
             categoryId,
             brandId,
             searchTerm,
             minPrice,
-            maxPrice);
+            maxPrice,
+            inStock,
+            sortBy,
+            pageNumber,
+            pageSize);
 
-        return Ok(products);
+        return Ok(result);
     }
 
-    // GET: api/Products/all (Admin view: includes inactive products)
+    /// <summary>
+    /// Admin-only listing of all products including inactive items.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("all")]
+    [ProducesResponseType(typeof(IEnumerable<ProductDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IEnumerable<ProductDto>>> GetAll()
     {
         var products = await _productService.GetAllAsync();
         return Ok(products);
     }
 
-    // GET: api/Products/5
+    /// <summary>
+    /// Admin-only lookup of a product by ID including inactive items.
+    /// </summary>
+    [Authorize(Roles = "Admin")]
+    [HttpGet("admin/{id:long}")]
+    [ProducesResponseType(typeof(ProductDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductDto>> GetByIdForAdmin(long id)
+    {
+        var product = await _productService.GetByIdForAdminAsync(id);
+
+        if (product is null)
+            return NotFound();
+
+        return Ok(product);
+    }
+
+    /// <summary>
+    /// Returns public details for an active, visible product by ID.
+    /// </summary>
+    [AllowAnonymous]
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<ProductDto>> GetById(long id)
+    [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PublicProductDetailsDto>> GetById(long id)
     {
         var product = await _productService.GetByIdAsync(id);
 
@@ -56,9 +97,15 @@ public class ProductsController : ControllerBase
         return Ok(product);
     }
 
-    // GET: api/Products/slug/iphone-15
+    /// <summary>
+    /// Returns public details for an active, visible product by slug.
+    /// </summary>
+    [AllowAnonymous]
     [HttpGet("slug/{slug}")]
-    public async Task<ActionResult<ProductDto>> GetBySlug(string slug)
+    [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PublicProductDetailsDto>> GetBySlug(string slug)
     {
         var product = await _productService.GetBySlugAsync(slug);
 
@@ -68,9 +115,32 @@ public class ProductsController : ControllerBase
         return Ok(product);
     }
 
-    // GET: api/Products/5/details
+    /// <summary>
+    /// Admin-only full product details including inactive items and concurrency token.
+    /// </summary>
+    [Authorize(Roles = "Admin")]
+    [HttpGet("admin/{id:long}/details")]
+    [ProducesResponseType(typeof(ProductDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductDetailsDto>> GetDetailsByIdForAdmin(long id)
+    {
+        var details = await _productService.GetDetailsByIdForAdminAsync(id);
+
+        if (details is null)
+            return NotFound();
+
+        return Ok(details);
+    }
+
+    /// <summary>
+    /// Returns public details for an active, visible product by ID.
+    /// </summary>
+    [AllowAnonymous]
     [HttpGet("{id:long}/details")]
-    public async Task<ActionResult<ProductDetailsDto>> GetDetailsById(long id)
+    [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PublicProductDetailsDto>> GetDetailsById(long id)
     {
         var details = await _productService.GetDetailsByIdAsync(id);
 
@@ -80,9 +150,15 @@ public class ProductsController : ControllerBase
         return Ok(details);
     }
 
-    // POST: api/Products
+    /// <summary>
+    /// Admin-only endpoint to create a new product.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPost]
+    [ProducesResponseType(typeof(ProductDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ProductDto>> Create(CreateProductDto dto)
     {
         var product = await _productService.CreateAsync(dto);
@@ -93,9 +169,15 @@ public class ProductsController : ControllerBase
             product);
     }
 
-    // PUT: api/Products/5
+    /// <summary>
+    /// Admin-only endpoint to update an existing product with optimistic concurrency (RowVersion).
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(long id, UpdateProductDto dto)
     {
         bool updated = await _productService.UpdateAsync(id, dto);
@@ -106,10 +188,16 @@ public class ProductsController : ControllerBase
         return NoContent();
     }
 
-    // PATCH: api/Products/5/stock
+    /// <summary>
+    /// Admin-only endpoint to adjust product inventory stock atomically with RowVersion.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPatch("{id:long}/stock")]
     [HttpPut("{id:long}/stock")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AdjustStock(long id, AdjustStockDto dto)
     {
         bool updated = await _productService.AdjustStockAsync(id, dto);
@@ -120,10 +208,15 @@ public class ProductsController : ControllerBase
         return NoContent();
     }
 
-    // PATCH: api/Products/5/status
+    /// <summary>
+    /// Admin-only endpoint to activate or deactivate a product.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPatch("{id:long}/status")]
     [HttpPut("{id:long}/status")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> SetActiveStatus(long id, [FromBody] bool isActive)
     {
         bool updated = await _productService.SetActiveStatusAsync(id, isActive);

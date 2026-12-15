@@ -1,4 +1,4 @@
-using System.Security.Claims;
+using Ecommerce.API.Extensions;
 using Ecommerce.Application_BAL_.DTOs.Orders;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Enums;
@@ -111,22 +111,27 @@ public class OrdersController : ControllerBase
     // Admin-only: atomic status update with payment validation and audit logging.
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}/status")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateOrderStatus(long id, [FromBody] AdminUpdateOrderStatusDto dto)
     {
-        if (!TryGetUserId(out var adminUserId))
+        if (!User.TryGetAuthenticatedUserId(out var adminUserId))
             return Unauthorized();
 
         var result = await _orderService.AdminUpdateStatusAsync(id, adminUserId, dto);
 
         return result switch
         {
-            OrderStatusUpdateResult.Updated          => NoContent(),
-            OrderStatusUpdateResult.NotFound         => NotFound(),
-            OrderStatusUpdateResult.NoChange         => Ok(new { message = "Order is already in the requested status." }),
-            OrderStatusUpdateResult.InvalidTransition => Conflict(new { message = "The requested status transition is not allowed." }),
-            OrderStatusUpdateResult.PaymentRequired  => Conflict(new { message = "Payment must be completed (Paid) before this status transition." }),
-            OrderStatusUpdateResult.RefundRequired   => Conflict(new { message = "A refund must be issued before cancelling a paid order." }),
-            _                                        => StatusCode(StatusCodes.Status500InternalServerError)
+            OrderStatusUpdateResult.Updated           => NoContent(),
+            OrderStatusUpdateResult.NotFound          => NotFound(),
+            OrderStatusUpdateResult.NoChange          => Ok(new { message = "Order is already in the requested status." }),
+            OrderStatusUpdateResult.InvalidTransition => Problem(detail: "The requested status transition is not allowed.", statusCode: StatusCodes.Status409Conflict),
+            OrderStatusUpdateResult.PaymentRequired   => Problem(detail: "Payment must be completed (Paid) before this status transition.", statusCode: StatusCodes.Status409Conflict),
+            OrderStatusUpdateResult.RefundRequired    => Problem(detail: "A refund must be issued before cancelling a paid order.", statusCode: StatusCodes.Status409Conflict),
+            _                                         => Problem(detail: "An unexpected error occurred.", statusCode: StatusCodes.Status500InternalServerError)
         };
     }
 
@@ -135,9 +140,13 @@ public class OrdersController : ControllerBase
     [Authorize(Roles = "Admin")]
     [HttpPost("{id:long}/cancel")]
     [HttpPut("{id:long}/cancel")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CancelOrder(long id)
     {
-        if (!TryGetUserId(out var adminUserId))
+        if (!User.TryGetAuthenticatedUserId(out var adminUserId))
             return Unauthorized();
 
         var result = await _orderService.AdminUpdateStatusAsync(
@@ -151,12 +160,12 @@ public class OrdersController : ControllerBase
 
         return result switch
         {
-            OrderStatusUpdateResult.Updated          => NoContent(),
-            OrderStatusUpdateResult.NotFound         => NotFound(),
-            OrderStatusUpdateResult.NoChange         => Ok(new { message = "Order is already cancelled." }),
-            OrderStatusUpdateResult.InvalidTransition => Conflict(new { message = "The order cannot be cancelled in its current state." }),
-            OrderStatusUpdateResult.RefundRequired   => Conflict(new { message = "A refund must be issued before cancelling a paid order." }),
-            _                                        => StatusCode(StatusCodes.Status500InternalServerError)
+            OrderStatusUpdateResult.Updated           => NoContent(),
+            OrderStatusUpdateResult.NotFound          => NotFound(),
+            OrderStatusUpdateResult.NoChange          => Ok(new { message = "Order is already cancelled." }),
+            OrderStatusUpdateResult.InvalidTransition => Problem(detail: "The order cannot be cancelled in its current state.", statusCode: StatusCodes.Status409Conflict),
+            OrderStatusUpdateResult.RefundRequired    => Problem(detail: "A refund must be issued before cancelling a paid order.", statusCode: StatusCodes.Status409Conflict),
+            _                                         => Problem(detail: "An unexpected error occurred.", statusCode: StatusCodes.Status500InternalServerError)
         };
     }
 
@@ -176,8 +185,6 @@ public class OrdersController : ControllerBase
         return Ok(logs);
     }
 
-    private bool TryGetUserId(out long userId)
-    {
-        return long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
-    }
+    private bool TryGetUserId(out long userId) =>
+        User.TryGetAuthenticatedUserId(out userId);
 }

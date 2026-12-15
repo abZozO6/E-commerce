@@ -1,14 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
-namespace Ecommerce.Application_BAL_.DTOs.Products
+namespace Ecommerce.Application_BAL_.DTOs.Products;
+
+public class CreateProductReviewDto
 {
-    public class CreateProductReviewDto
-    {
-        public byte Rating { get; set; }
-        public string? Comment { get; set; }
-    }
+    [Range(1, 5)]
+    public byte Rating { get; set; }
+
+    [MaxLength(1000)]
+    public string? Comment { get; set; }
 }

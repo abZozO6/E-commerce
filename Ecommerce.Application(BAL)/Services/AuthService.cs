@@ -1,8 +1,7 @@
 ﻿
-using System.Net.Mail;
-using System.Text;
 using BCrypt.Net;
 using Ecommerce.Application_BAL_.DTOs.Auth;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Exceptions;
@@ -30,13 +29,11 @@ public class AuthService : IAuthService
     {
         ArgumentNullException.ThrowIfNull(dto);
 
-        var fullName = dto.FullName?.Trim();
-        var email = NormalizeEmail(dto.Email);
+        var fullName = UserInputValidator.NormalizeAndValidateFullName(dto.FullName);
+        var email = UserInputValidator.NormalizeAndValidateEmail(dto.Email);
         var password = dto.Password;
 
-        ValidateFullName(fullName);
-        ValidateEmail(email);
-        ValidatePassword(password);
+        UserInputValidator.ValidatePassword(password);
 
         if (await _userRepository.EmailExistsAsync(email))
         {
@@ -69,7 +66,7 @@ public class AuthService : IAuthService
     {
         ArgumentNullException.ThrowIfNull(dto);
 
-        var email = NormalizeEmail(dto.Email);
+        var email = UserInputValidator.NormalizeEmail(dto.Email);
 
         if (string.IsNullOrWhiteSpace(email) ||
             string.IsNullOrWhiteSpace(dto.Password))
@@ -88,9 +85,15 @@ public class AuthService : IAuthService
                 "Invalid email or password.");
         }
 
-        // Check whether the account is currently locked.
-        if (user.LockoutEnd.HasValue &&
-            user.LockoutEnd.Value > DateTime.UtcNow)
+        // Check whether the account is currently locked (normalize DateTimeKind defensively).
+        var lockoutEndUtc = user.LockoutEnd.HasValue
+            ? (user.LockoutEnd.Value.Kind == DateTimeKind.Local
+                ? user.LockoutEnd.Value.ToUniversalTime()
+                : DateTime.SpecifyKind(user.LockoutEnd.Value, DateTimeKind.Utc))
+            : (DateTime?)null;
+
+        if (lockoutEndUtc.HasValue &&
+            lockoutEndUtc.Value > DateTime.UtcNow)
         {
             throw new UnauthorizedException(
                 "Invalid email or password.");
@@ -151,61 +154,5 @@ public class AuthService : IAuthService
             Token = token,
             ExpiresAt = expiresAt
         };
-    }
-
-    private static string NormalizeEmail(string? email)
-    {
-        return email?.Trim().ToLowerInvariant() ?? string.Empty;
-    }
-
-    private static void ValidateFullName(string? fullName)
-    {
-        if (string.IsNullOrWhiteSpace(fullName) ||
-            fullName.Length < 3 ||
-            fullName.Length > 150)
-        {
-            throw new ArgumentException(
-                "Full name must be between 3 and 150 characters.");
-        }
-    }
-
-    private static void ValidateEmail(string email)
-    {
-        if (string.IsNullOrWhiteSpace(email) || email.Length > 256)
-        {
-            throw new ArgumentException("Invalid email address.");
-        }
-
-        try
-        {
-            var address = new MailAddress(email);
-
-            if (!address.Address.Equals(
-                email,
-                StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("Invalid email address.");
-            }
-        }
-        catch (FormatException)
-        {
-            throw new ArgumentException("Invalid email address.");
-        }
-    }
-
-    private static void ValidatePassword(string? password)
-    {
-        if (string.IsNullOrWhiteSpace(password) ||
-            password.Length < 8)
-        {
-            throw new ArgumentException(
-                "Password must contain at least 8 characters.");
-        }
-
-        if (Encoding.UTF8.GetByteCount(password) > 72)
-        {
-            throw new ArgumentException(
-                "Password cannot exceed 72 UTF-8 bytes.");
-        }
     }
 }

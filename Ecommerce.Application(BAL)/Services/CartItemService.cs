@@ -74,9 +74,9 @@ public class CartItemService : ICartItemService
         if (product is null)
             throw new KeyNotFoundException("Product was not found.");
 
-        if (!product.IsActive)
+        if (!product.IsActive || await _productRepository.GetPublicByIdAsync(dto.ProductId) is null)
             throw new InvalidOperationException(
-                "Cannot add an inactive product to the cart.");
+                "Cannot add an inactive or unavailable product to the cart.");
 
         var cart = await _cartRepository.GetOrCreateByUserIdAsync(userId);
 
@@ -145,7 +145,7 @@ public class CartItemService : ICartItemService
         var product = await _productRepository.GetByIdAsync(
             existingItem.ProductId);
 
-        if (product is null || !product.IsActive)
+        if (product is null || !product.IsActive || await _productRepository.GetPublicByIdAsync(existingItem.ProductId) is null)
             throw new InvalidOperationException(
                 "Product is no longer available.");
 
@@ -228,6 +228,9 @@ public class CartItemService : ICartItemService
 
         if (user is null)
             throw new KeyNotFoundException("User was not found.");
+
+        if (user.IsDeleted || !user.IsActive)
+            throw new InvalidOperationException("User account is inactive or unavailable.");
     }
 
     private static void ValidateId(long id, string paramName)

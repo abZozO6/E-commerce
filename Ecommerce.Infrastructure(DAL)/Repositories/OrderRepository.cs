@@ -199,10 +199,19 @@ public class OrderRepository : IOrderRepository
             foreach (var requested in requestedItems.OrderBy(x => x.ProductId))
             {
                 const string productSql = """
-                    SELECT ProductId, Name AS ProductName, SKU, Price AS UnitPrice,
-                           StockQuantity, IsActive, RowVersion
-                    FROM dbo.Products WITH (UPDLOCK, HOLDLOCK)
-                    WHERE ProductId = @ProductId;
+                    SELECT p.ProductId, p.Name AS ProductName, p.SKU, p.Price AS UnitPrice,
+                           p.StockQuantity, p.IsActive, p.RowVersion,
+                           CAST(CASE
+                               WHEN c.IsDeleted = 0
+                                AND c.IsActive = 1
+                                AND (p.BrandId IS NULL OR (b.IsDeleted = 0 AND b.IsActive = 1))
+                               THEN 1 ELSE 0 END AS BIT) AS IsCatalogVisible
+                    FROM dbo.Products p WITH (UPDLOCK, HOLDLOCK)
+                    INNER JOIN dbo.Categories c
+                        ON p.CategoryId = c.CategoryId
+                    LEFT JOIN dbo.Brands b
+                        ON p.BrandId = b.BrandId
+                    WHERE p.ProductId = @ProductId;
                     """;
 
                 var product = await connection.QuerySingleOrDefaultAsync<ProductSnapshot>(
@@ -214,7 +223,7 @@ public class OrderRepository : IOrderRepository
                     throw new InvalidOperationException(
                         $"Product {requested.ProductId} does not exist.");
 
-                if (!product.IsActive)
+                if (!product.IsActive || !product.IsCatalogVisible)
                     throw new InvalidOperationException(
                         $"Product '{product.ProductName}' is not available for purchase.");
 
@@ -734,6 +743,7 @@ public class OrderRepository : IOrderRepository
         public decimal UnitPrice { get; init; }
         public int StockQuantity { get; init; }
         public bool IsActive { get; init; }
+        public bool IsCatalogVisible { get; init; }
         public byte[] RowVersion { get; init; } = [];
     }
 

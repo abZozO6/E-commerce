@@ -48,6 +48,7 @@ namespace Ecommerce.Application_BAL_
             services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 
             services.AddScoped<IAuthService, AuthService>();
+            services.AddScoped<IUserService, UserService>();
 
 
             return services;

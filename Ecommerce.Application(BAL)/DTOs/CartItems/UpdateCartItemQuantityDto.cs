@@ -1,13 +1,9 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
-namespace Ecommerce.Application_BAL_.DTOs.CartItems
+namespace Ecommerce.Application_BAL_.DTOs.CartItems;
+
+public class UpdateCartItemQuantityDto
 {
-    public class UpdateCartItemQuantityDto
-    {
-        public int Quantity { get; set; }
-    }
+    [Range(1, int.MaxValue)]
+    public int Quantity { get; set; }
 }

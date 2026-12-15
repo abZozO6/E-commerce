@@ -1,15 +1,15 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
-namespace Ecommerce.Application_BAL_.DTOs.Brands
+namespace Ecommerce.Application_BAL_.DTOs.Brands;
+
+public class UpdateBrandDto
 {
-    public class UpdateBrandDto
-    {
-        public string Name { get; set; } = string.Empty;
-        public string? LogoUrl { get; set; }
-        public bool IsActive { get; set; }
-    }
+    [Required]
+    [MaxLength(100)]
+    public string Name { get; set; } = string.Empty;
+
+    [MaxLength(1000)]
+    public string? LogoUrl { get; set; }
+
+    public bool IsActive { get; set; }
 }

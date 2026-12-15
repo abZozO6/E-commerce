@@ -1,7 +1,9 @@
 ﻿using Dapper;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
+using Microsoft.Data.SqlClient;
 using System.Data;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
@@ -122,7 +124,14 @@ public class ProductReviewRepository : IProductReviewRepository
             SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
             """;
 
-        return await connection.ExecuteScalarAsync<long>(sql, review);
+        try
+        {
+            return await connection.ExecuteScalarAsync<long>(sql, review);
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("You have already reviewed this product.");
+        }
     }
 
     public async Task<bool> UpdateAsync(ProductReview review)

@@ -117,6 +117,83 @@ class Program
 
     static async Task<int> Main(string[] args)
     {
+        if (args.Contains("--cors-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await CorsTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--jwt-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await JwtConfigTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--lockout-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await LockoutTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--products-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await ProductsTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--users-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await UsersTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--contract-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await ContractTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--catalog-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await CatalogAndEngagementTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--orders-payments-only", StringComparer.OrdinalIgnoreCase))
+        {
+            return await OrdersPaymentsAndPipelineTestSuite.RunAsync();
+        }
+
+        if (args.Contains("--all-isolated", StringComparer.OrdinalIgnoreCase))
+        {
+            var suites = new (string Name, Func<Task<int>> Run)[]
+            {
+                ("--cors-only", CorsTestSuite.RunAsync),
+                ("--jwt-only", JwtConfigTestSuite.RunAsync),
+                ("--lockout-only", LockoutTestSuite.RunAsync),
+                ("--products-only", ProductsTestSuite.RunAsync),
+                ("--users-only", UsersTestSuite.RunAsync),
+                ("--contract-only", ContractTestSuite.RunAsync),
+                ("--catalog-only", CatalogAndEngagementTestSuite.RunAsync),
+                ("--orders-payments-only", OrdersPaymentsAndPipelineTestSuite.RunAsync)
+            };
+
+            var overallExit = 0;
+            var results = new List<(string Name, int ExitCode)>();
+
+            foreach (var suite in suites)
+            {
+                var exit = await suite.Run();
+                results.Add((suite.Name, exit));
+                if (exit != 0) overallExit = 1;
+            }
+
+            Console.WriteLine("\n================================================================================");
+            Console.WriteLine("  ALL ISOLATED AUDIT SUITES SUMMARY (EcommerceDb NOT TOUCHED)");
+            Console.WriteLine("================================================================================");
+            foreach (var (name, exit) in results)
+            {
+                Console.WriteLine($"  {(exit == 0 ? "[PASS]" : "[FAIL]")} {name}");
+            }
+            Console.WriteLine($"  Legacy DB-mutating Suites 1-12: [SKIPPED/BLOCKED] (Protected live EcommerceDb)");
+            Console.WriteLine("================================================================================");
+
+            return overallExit;
+        }
+
         Console.WriteLine("================================================================================");
         Console.WriteLine("  ECOMMERCE COD & PAYMENT EXPIRATION COMPLETE TEST SUITE (REAL SQL SERVER)      ");
         Console.WriteLine("================================================================================\n");

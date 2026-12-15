@@ -1,19 +1,29 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
+using Ecommerce.Application_BAL_.Helpers;
 
-namespace Ecommerce.Application_BAL_.DTOs.Products
+namespace Ecommerce.Application_BAL_.DTOs.Products;
+
+public class CreateProductDto
 {
-    public class CreateProductDto
-    {
-        public long CategoryId { get; set; }
-        public long? BrandId { get; set; }
-        public string Name { get; set; } = string.Empty;
-        public string? Description { get; set; }
-        public decimal Price { get; set; }
-        public int InitialStockQuantity { get; set; }
-        public int? WarrantyMonths { get; set; }
-    }
+    [Range(1, long.MaxValue)]
+    public long CategoryId { get; set; }
+
+    [Range(1, long.MaxValue)]
+    public long? BrandId { get; set; }
+
+    [Required]
+    [MaxLength(200)]
+    public string Name { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    [Range(typeof(decimal), "0", "9999999999999999.99")]
+    [MaxDecimalPlaces(2)]
+    public decimal Price { get; set; }
+
+    [Range(0, int.MaxValue)]
+    public int InitialStockQuantity { get; set; }
+
+    [Range(0, int.MaxValue)]
+    public int? WarrantyMonths { get; set; }
 }

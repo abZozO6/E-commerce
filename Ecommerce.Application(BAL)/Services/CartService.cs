@@ -64,6 +64,9 @@ public class CartService : ICartService
 
         if (user is null)
             throw new KeyNotFoundException("User was not found.");
+
+        if (user.IsDeleted || !user.IsActive)
+            throw new InvalidOperationException("User account is inactive or unavailable.");
     }
 
     private static CartDto MapToDto(Ecommerce.Core.Entities.Cart cart)

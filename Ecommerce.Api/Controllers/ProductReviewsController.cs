@@ -1,4 +1,4 @@
-using System.Security.Claims;
+using Ecommerce.API.Extensions;
 using Ecommerce.Application_BAL_.DTOs.Products;
 using Ecommerce.Application_BAL_.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -114,8 +114,6 @@ public class ProductReviewsController : ControllerBase
         return Ok(reviews);
     }
 
-    private bool TryGetUserId(out long userId)
-    {
-        return long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
-    }
+    private bool TryGetUserId(out long userId) =>
+        User.TryGetAuthenticatedUserId(out userId);
 }
