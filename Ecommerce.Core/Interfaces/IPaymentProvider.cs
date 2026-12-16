@@ -36,6 +36,17 @@ public interface IPaymentProvider
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Verifies the cryptographic signature and optional replay timestamp header of an inbound webhook notification.
+    /// Providers that do not implement timestamp verification fall back to <see cref="VerifyNotificationAsync(string, string, CancellationToken)"/>.
+    /// </summary>
+    Task<ProviderNotificationResult> VerifyNotificationAsync(
+        string payload,
+        string signature,
+        string? timestampHeader,
+        CancellationToken cancellationToken = default) =>
+        VerifyNotificationAsync(payload, signature, cancellationToken);
+
+    /// <summary>
     /// Instructs the provider to issue a full refund for the given provider reference.
     /// </summary>
     Task<ProviderRefundResult> RefundAsync(

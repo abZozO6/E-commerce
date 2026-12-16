@@ -1,4 +1,7 @@
-﻿using System.Data;
+﻿using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
@@ -36,12 +39,13 @@ public class PaymentRepository : IPaymentRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<Payment?> GetByIdAsync(long paymentId)
+    public async Task<Payment?> GetByIdAsync(long paymentId, CancellationToken cancellationToken = default)
     {
         if (paymentId <= 0)
             throw new ArgumentOutOfRangeException(nameof(paymentId));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT PaymentId, OrderId, Provider, ProviderReference,
@@ -51,15 +55,18 @@ public class PaymentRepository : IPaymentRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Payment>(
-            sql, new { PaymentId = paymentId });
+            new CommandDefinition(sql, new { PaymentId = paymentId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<Payment>> GetByOrderIdAsync(long orderId)
+    public async Task<IEnumerable<Payment>> GetByOrderIdAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT PaymentId, OrderId, Provider, ProviderReference,
@@ -69,18 +76,19 @@ public class PaymentRepository : IPaymentRepository
             ORDER BY CreatedAt DESC, PaymentId DESC;
             """;
 
-        return await connection.QueryAsync<Payment>(sql, new { OrderId = orderId });
+        return await connection.QueryAsync<Payment>(
+            new CommandDefinition(sql, new { OrderId = orderId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Payment?> GetByTransactionReferenceAsync(string transactionReference)
+    public async Task<Payment?> GetByTransactionReferenceAsync(
+        string transactionReference,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(transactionReference);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        // The database guarantees uniqueness by (Provider, ProviderReference),
-        // not by ProviderReference alone. Detect ambiguity instead of returning
-        // an arbitrary payment from a different provider.
         const string sql = """
             SELECT TOP (2)
                    PaymentId, OrderId, Provider, ProviderReference,
@@ -91,7 +99,10 @@ public class PaymentRepository : IPaymentRepository
             """;
 
         var matches = (await connection.QueryAsync<Payment>(
-            sql, new { ProviderReference = transactionReference.Trim() })).AsList();
+            new CommandDefinition(
+                sql,
+                new { ProviderReference = transactionReference.Trim() },
+                cancellationToken: cancellationToken))).AsList();
 
         if (matches.Count > 1)
             throw new InvalidOperationException(
@@ -100,33 +111,118 @@ public class PaymentRepository : IPaymentRepository
         return matches.SingleOrDefault();
     }
 
-    public async Task<IEnumerable<Payment>> GetAllAsync(string? status = null)
+    public async Task<IEnumerable<Payment>> GetAllAsync(
+        string? status = null,
+        CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(status) && !IsKnownStatus(status))
-            throw new ArgumentException("Invalid payment status.", nameof(status));
+        var normalizedStatus = NormalizeOptionalStatusFilter(status);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = """
+        if (normalizedStatus is null)
+        {
+            const string unfilteredSql = """
+                SELECT PaymentId, OrderId, Provider, ProviderReference,
+                       Amount, Status, PaidAt, ExpiresAt, CreatedAt
+                FROM dbo.Payments
+                ORDER BY CreatedAt DESC, PaymentId DESC;
+                """;
+
+            return await connection.QueryAsync<Payment>(
+                new CommandDefinition(unfilteredSql, cancellationToken: cancellationToken));
+        }
+
+        const string filteredSql = """
             SELECT PaymentId, OrderId, Provider, ProviderReference,
                    Amount, Status, PaidAt, ExpiresAt, CreatedAt
             FROM dbo.Payments
-            WHERE (@Status IS NULL OR Status = @Status)
+            WHERE Status = @Status
             ORDER BY CreatedAt DESC, PaymentId DESC;
             """;
 
         return await connection.QueryAsync<Payment>(
-            sql,
-            new { Status = string.IsNullOrWhiteSpace(status) ? null : status.Trim() });
+            new CommandDefinition(
+                filteredSql,
+                new { Status = normalizedStatus },
+                cancellationToken: cancellationToken));
     }
 
-    public Task<long> CreateAsync(Payment payment) =>
-        CreateInternalAsync(payment, replaceExpiredPending: false);
+    public async Task<(IReadOnlyList<Payment> Items, int TotalCount)> GetPagedAsync(
+        string? status,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
 
-    public Task<long> CreateRetryAsync(Payment payment) =>
-        CreateInternalAsync(payment, replaceExpiredPending: true);
+        if (pageSize is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 100.");
 
-    private async Task<long> CreateInternalAsync(Payment payment, bool replaceExpiredPending)
+        var normalizedStatus = NormalizeOptionalStatusFilter(status);
+        long offset = (long)(pageNumber - 1) * pageSize;
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        string sql = normalizedStatus is null
+            ? """
+              SELECT COUNT(*)
+              FROM dbo.Payments;
+
+              SELECT PaymentId, OrderId, Provider, ProviderReference,
+                     Amount, Status, PaidAt, ExpiresAt, CreatedAt
+              FROM dbo.Payments
+              ORDER BY CreatedAt DESC, PaymentId DESC
+              OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+              """
+            : """
+              SELECT COUNT(*)
+              FROM dbo.Payments
+              WHERE Status = @Status;
+
+              SELECT PaymentId, OrderId, Provider, ProviderReference,
+                     Amount, Status, PaidAt, ExpiresAt, CreatedAt
+              FROM dbo.Payments
+              WHERE Status = @Status
+              ORDER BY CreatedAt DESC, PaymentId DESC
+              OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+              """;
+
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new { Status = normalizedStatus, Offset = offset, PageSize = pageSize },
+                cancellationToken: cancellationToken));
+
+        int totalCount = await grid.ReadSingleAsync<int>();
+        var items = (await grid.ReadAsync<Payment>()).AsList();
+        return (items, totalCount);
+    }
+
+    private static string? NormalizeOptionalStatusFilter(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+            return null;
+
+        var trimmed = status.Trim();
+        if (!IsKnownStatus(trimmed))
+            throw new ArgumentException("Invalid payment status.", nameof(status));
+
+        return NormalizeStatus(trimmed);
+    }
+
+    public Task<long> CreateAsync(Payment payment, CancellationToken cancellationToken = default) =>
+        CreateInternalAsync(payment, replaceExpiredPending: false, cancellationToken);
+
+    public Task<long> CreateRetryAsync(Payment payment, CancellationToken cancellationToken = default) =>
+        CreateInternalAsync(payment, replaceExpiredPending: true, cancellationToken);
+
+    private async Task<long> CreateInternalAsync(
+        Payment payment,
+        bool replaceExpiredPending,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(payment);
 
@@ -150,144 +246,137 @@ public class PaymentRepository : IPaymentRepository
             throw new ArgumentOutOfRangeException(
                 nameof(payment.Amount), "Payment amount must be greater than zero.");
 
-        // Never trust caller-supplied initial state.
         payment.Status = "Pending";
         payment.PaidAt = null;
 
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
         try
         {
-            // All payment write operations lock Order first, then Payment rows.
-            // This consistent order reduces deadlock risk and serializes attempts per order.
-            const string orderSql = """
-                SELECT OrderId, Status, PaymentStatus, PaymentMethod, TotalAmount
-                FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId;
-                """;
-
-            var order = await connection.QuerySingleOrDefaultAsync<OrderPaymentCreationSnapshot>(
-                orderSql, new { payment.OrderId }, transaction);
-
-            if (order is null)
-                throw new InvalidOperationException("Order was not found.");
-
-            EnsureOrderCanAcceptPayment(order.Status, order.PaymentStatus);
-
-            var isCodOrder = Order.IsCashOnDelivery(order.PaymentMethod);
-            var isCodProvider = string.Equals(
-                payment.Provider,
-                Order.CashOnDeliveryMethod,
-                StringComparison.OrdinalIgnoreCase);
-
-            if (isCodOrder && !isCodProvider)
-                throw new InvalidOperationException(
-                    "Online payment cannot be initiated for a Cash on Delivery order.");
-
-            if (!isCodOrder && isCodProvider)
-                throw new InvalidOperationException(
-                    "Cash on Delivery payment cannot be created for an online payment order.");
-
-            if (isCodProvider)
-            {
-                payment.Provider = Order.CashOnDeliveryMethod;
-                payment.ProviderReference = null;
-                payment.ExpiresAt = null;
-            }
-            else if (payment.ExpiresAt.HasValue)
-            {
-                payment.ExpiresAt = NormalizeUtc(payment.ExpiresAt.Value);
-            }
-
-            if (order.TotalAmount <= 0 || payment.Amount != order.TotalAmount)
-                throw new InvalidOperationException("Payment amount does not match the order total.");
-
-            const string pendingPaymentSql = """
-                SELECT PaymentId, Provider, ExpiresAt
-                FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId
-                  AND Status = 'Pending';
-                """;
-
-            var pendingPayments = (await connection.QueryAsync<PendingPaymentSnapshot>(
-                pendingPaymentSql, new { payment.OrderId }, transaction)).AsList();
-
-            if (pendingPayments.Count > 0)
-            {
-                var utcNow = DateTime.UtcNow;
-
-                foreach (var pending in pendingPayments)
+            return await DbTransactionHelper.ExecuteAsync(
+                connection,
+                async (conn, transaction, ct) =>
                 {
-                    var isPendingOnlineExpired =
-                        replaceExpiredPending &&
-                        !string.Equals(pending.Provider, Order.CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase) &&
-                        pending.ExpiresAt.HasValue &&
-                        NormalizeUtc(pending.ExpiresAt.Value) <= utcNow;
-
-                    if (!isPendingOnlineExpired)
-                        throw new InvalidOperationException("This order already has an active pending payment.");
-
-                    const string expirePendingSql = """
-                        UPDATE dbo.Payments
-                        SET Status = 'Cancelled'
-                        WHERE PaymentId = @PaymentId
-                          AND Status = 'Pending';
-
-                        INSERT INTO dbo.PaymentStatusAuditLogs
-                            (PaymentId, AdminUserId, OldStatus, NewStatus,
-                             TransactionReference, Reason, ChangedAt)
-                        VALUES
-                            (@PaymentId, NULL, 'Pending', 'Cancelled',
-                             NULL, @Reason, SYSUTCDATETIME());
+                    const string orderSql = """
+                        SELECT OrderId, Status, PaymentStatus, PaymentMethod, TotalAmount
+                        FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+                        WHERE OrderId = @OrderId;
                         """;
 
-                    await connection.ExecuteAsync(
-                        expirePendingSql,
-                        new
+                    var order = await conn.QuerySingleOrDefaultAsync<OrderPaymentCreationSnapshot>(
+                        new CommandDefinition(orderSql, new { payment.OrderId }, transaction: transaction, cancellationToken: ct));
+
+                    if (order is null)
+                        throw new InvalidOperationException("Order was not found.");
+
+                    EnsureOrderCanAcceptPayment(order.Status, order.PaymentStatus);
+
+                    var isCodOrder = Order.IsCashOnDelivery(order.PaymentMethod);
+                    var isCodProvider = string.Equals(
+                        payment.Provider,
+                        Order.CashOnDeliveryMethod,
+                        StringComparison.OrdinalIgnoreCase);
+
+                    if (isCodOrder && !isCodProvider)
+                        throw new InvalidOperationException(
+                            "Online payment cannot be initiated for a Cash on Delivery order.");
+
+                    if (!isCodOrder && isCodProvider)
+                        throw new InvalidOperationException(
+                            "Cash on Delivery payment cannot be created for an online payment order.");
+
+                    if (isCodProvider)
+                    {
+                        payment.Provider = Order.CashOnDeliveryMethod;
+                        payment.ProviderReference = null;
+                        payment.ExpiresAt = null;
+                    }
+                    else if (payment.ExpiresAt.HasValue)
+                    {
+                        payment.ExpiresAt = NormalizeUtc(payment.ExpiresAt.Value);
+                    }
+
+                    if (order.TotalAmount <= 0 || payment.Amount != order.TotalAmount)
+                        throw new InvalidOperationException("Payment amount does not match the order total.");
+
+                    const string pendingPaymentSql = """
+                        SELECT PaymentId, Provider, ExpiresAt
+                        FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+                        WHERE OrderId = @OrderId
+                          AND Status = 'Pending';
+                        """;
+
+                    var pendingPayments = (await conn.QueryAsync<PendingPaymentSnapshot>(
+                        new CommandDefinition(pendingPaymentSql, new { payment.OrderId }, transaction: transaction, cancellationToken: ct))).AsList();
+
+                    if (pendingPayments.Count > 0)
+                    {
+                        var utcNow = DateTime.UtcNow;
+
+                        foreach (var pending in pendingPayments)
                         {
-                            pending.PaymentId,
-                            Reason = "Expired pending online payment attempt closed prior to retry."
-                        },
-                        transaction);
-                }
-            }
+                            var isPendingOnlineExpired =
+                                replaceExpiredPending &&
+                                !string.Equals(pending.Provider, Order.CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase) &&
+                                pending.ExpiresAt.HasValue &&
+                                NormalizeUtc(pending.ExpiresAt.Value) <= utcNow;
 
-            const string insertSql = """
-                INSERT INTO dbo.Payments
-                    (OrderId, Provider, ProviderReference, Amount, Status, PaidAt, ExpiresAt)
-                VALUES
-                    (@OrderId, @Provider, @ProviderReference, @Amount, 'Pending', NULL, @ExpiresAt);
+                            if (!isPendingOnlineExpired)
+                                throw new InvalidOperationException("This order already has an active pending payment.");
 
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
-                """;
+                            const string expirePendingSql = """
+                                UPDATE dbo.Payments
+                                SET Status = 'Cancelled'
+                                WHERE PaymentId = @PaymentId
+                                  AND Status = 'Pending';
 
-            var paymentId = await connection.ExecuteScalarAsync<long>(insertSql, payment, transaction);
-            transaction.Commit();
-            return paymentId;
+                                INSERT INTO dbo.PaymentStatusAuditLogs
+                                    (PaymentId, AdminUserId, OldStatus, NewStatus,
+                                     TransactionReference, Reason, ChangedAt)
+                                VALUES
+                                    (@PaymentId, NULL, 'Pending', 'Cancelled',
+                                     NULL, @Reason, SYSUTCDATETIME());
+                                """;
+
+                            await conn.ExecuteAsync(
+                                new CommandDefinition(
+                                    expirePendingSql,
+                                    new
+                                    {
+                                        pending.PaymentId,
+                                        Reason = "Expired pending online payment attempt closed prior to retry."
+                                    },
+                                    transaction: transaction,
+                                    cancellationToken: ct));
+                        }
+                    }
+
+                    const string insertSql = """
+                        INSERT INTO dbo.Payments
+                            (OrderId, Provider, ProviderReference, Amount, Status, PaidAt, ExpiresAt)
+                        VALUES
+                            (@OrderId, @Provider, @ProviderReference, @Amount, 'Pending', NULL, @ExpiresAt);
+
+                        SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+                        """;
+
+                    return await conn.ExecuteScalarAsync<long>(
+                        new CommandDefinition(insertSql, payment, transaction: transaction, cancellationToken: ct));
+                },
+                cancellationToken);
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
-            TryRollback(transaction);
             throw new InvalidOperationException(
                 "A conflicting payment already exists for this order or transaction reference.", ex);
         }
-        catch
-        {
-            TryRollback(transaction);
-            throw;
-        }
     }
 
-    /// <summary>
-    /// Applies a verified provider result. The caller must authenticate the provider callback
-    /// before invoking this method. Payment and order updates are atomic.
-    /// </summary>
     public async Task<bool> UpdateStatusAsync(
         long paymentId,
         string newStatus,
-        string? transactionReference = null)
+        string? transactionReference = null,
+        CancellationToken cancellationToken = default)
     {
         ValidateStatusUpdateArguments(paymentId, newStatus, transactionReference);
 
@@ -297,20 +386,19 @@ public class PaymentRepository : IPaymentRepository
             NormalizeReference(transactionReference),
             adminUserId: null,
             reason: null,
-            origin: UpdateOrigin.ProviderCallback);
+            origin: UpdateOrigin.ProviderCallback,
+            cancellationToken: cancellationToken);
 
         return result != PaymentStatusUpdateResult.NotFound;
     }
 
-    /// <summary>
-    /// Admin-only status update. The payment, order, and audit record are committed atomically.
-    /// </summary>
     public async Task<PaymentStatusUpdateResult> AdminUpdateStatusAsync(
         long paymentId,
         string newStatus,
         string? transactionReference,
         long adminUserId,
-        string reason)
+        string reason,
+        CancellationToken cancellationToken = default)
     {
         ValidateStatusUpdateArguments(paymentId, newStatus, transactionReference);
 
@@ -329,18 +417,16 @@ public class PaymentRepository : IPaymentRepository
             NormalizeReference(transactionReference),
             adminUserId,
             reason,
-            origin: UpdateOrigin.AdminUpdate);
+            origin: UpdateOrigin.AdminUpdate,
+            cancellationToken: cancellationToken);
     }
 
-    /// <summary>
-    /// Admin-only: atomically collects Cash on Delivery payment for an eligible order,
-    /// marking Payment Succeeded, Order PaymentStatus Paid, and inserting an audit record.
-    /// </summary>
     public async Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
         long orderId,
         long adminUserId,
         string reason,
-        string? collectionReference = null)
+        string? collectionReference = null,
+        CancellationToken cancellationToken = default)
     {
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
@@ -361,145 +447,115 @@ public class PaymentRepository : IPaymentRepository
                 nameof(collectionReference));
 
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
-        try
-        {
-            // Lock order first (consistent lock order across all payment writes).
-            const string orderSql = """
-                SELECT OrderId, Status AS OrderStatus, PaymentStatus AS OrderPaymentStatus,
-                       PaymentMethod, TotalAmount
-                FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId;
-                """;
-
-            var order = await connection.QuerySingleOrDefaultAsync<OrderPaymentStatusSnapshot>(
-                orderSql, new { OrderId = orderId }, transaction);
-
-            if (order is null)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.NotFound;
-            }
+                const string orderSql = """
+                    SELECT OrderId, Status AS OrderStatus, PaymentStatus AS OrderPaymentStatus,
+                           PaymentMethod, TotalAmount
+                    FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+                    WHERE OrderId = @OrderId;
+                    """;
 
-            if (!Order.IsCashOnDelivery(order.PaymentMethod))
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.IncompatiblePaymentMethod;
-            }
+                var order = await conn.QuerySingleOrDefaultAsync<OrderPaymentStatusSnapshot>(
+                    new CommandDefinition(orderSql, new { OrderId = orderId }, transaction: transaction, cancellationToken: ct));
 
-            if (string.Equals(order.OrderStatus, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(order.OrderStatus, "Returned", StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.InvalidState;
-            }
+                if (order is null)
+                    return PaymentStatusUpdateResult.NotFound;
 
-            if (string.Equals(order.OrderPaymentStatus, "Refunded", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(order.OrderPaymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.InvalidState;
-            }
+                if (!Order.IsCashOnDelivery(order.PaymentMethod))
+                    return PaymentStatusUpdateResult.IncompatiblePaymentMethod;
 
-            const string paymentSql = """
-                SELECT TOP (1)
-                       PaymentId, OrderId, Provider, ProviderReference, Status, Amount, ExpiresAt
-                FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId
-                  AND Provider = 'CashOnDelivery'
-                ORDER BY CreatedAt DESC, PaymentId DESC;
-                """;
+                if (string.Equals(order.OrderStatus, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(order.OrderStatus, "Returned", StringComparison.OrdinalIgnoreCase))
+                    return PaymentStatusUpdateResult.InvalidState;
 
-            var payment = await connection.QuerySingleOrDefaultAsync<PaymentStatusSnapshot>(
-                paymentSql, new { OrderId = orderId }, transaction);
+                if (string.Equals(order.OrderPaymentStatus, "Refunded", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(order.OrderPaymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase))
+                    return PaymentStatusUpdateResult.InvalidState;
 
-            if (payment is null)
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.NotFound;
-            }
+                const string paymentSql = """
+                    SELECT TOP (1)
+                           PaymentId, OrderId, Provider, ProviderReference, Status, Amount, ExpiresAt
+                    FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+                    WHERE OrderId = @OrderId
+                      AND Provider = 'CashOnDelivery'
+                    ORDER BY CreatedAt DESC, PaymentId DESC;
+                    """;
 
-            if (string.Equals(order.OrderPaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(payment.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.AlreadyPaid;
-            }
+                var payment = await conn.QuerySingleOrDefaultAsync<PaymentStatusSnapshot>(
+                    new CommandDefinition(paymentSql, new { OrderId = orderId }, transaction: transaction, cancellationToken: ct));
 
-            if (!string.Equals(payment.Status, "Pending", StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.InvalidState;
-            }
+                if (payment is null)
+                    return PaymentStatusUpdateResult.NotFound;
 
-            if (order.TotalAmount <= 0 || payment.Amount != order.TotalAmount)
-                throw new InvalidOperationException("COD payment amount does not match the order total.");
+                if (string.Equals(order.OrderPaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(payment.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                    return PaymentStatusUpdateResult.AlreadyPaid;
 
-            // Never invent a fake ProviderReference for cash; keep ProviderReference NULL.
-            const string updatePaymentSql = """
-                UPDATE dbo.Payments
-                SET Status = 'Succeeded',
-                    PaidAt = COALESCE(PaidAt, SYSUTCDATETIME())
-                WHERE PaymentId = @PaymentId
-                  AND Status = 'Pending';
-                """;
+                if (!string.Equals(payment.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                    return PaymentStatusUpdateResult.InvalidState;
 
-            var affectedPayments = await connection.ExecuteAsync(
-                updatePaymentSql, new { payment.PaymentId }, transaction);
+                if (order.TotalAmount <= 0 || payment.Amount != order.TotalAmount)
+                    throw new InvalidOperationException("COD payment amount does not match the order total.");
 
-            if (affectedPayments != 1)
-                throw new InvalidOperationException("COD payment status could not be updated.");
+                const string updatePaymentSql = """
+                    UPDATE dbo.Payments
+                    SET Status = 'Succeeded',
+                        PaidAt = COALESCE(PaidAt, SYSUTCDATETIME())
+                    WHERE PaymentId = @PaymentId
+                      AND Status = 'Pending';
+                    """;
 
-            const string updateOrderSql = """
-                UPDATE dbo.Orders
-                SET PaymentStatus = 'Paid'
-                WHERE OrderId = @OrderId
-                  AND PaymentStatus <> 'Paid';
-                """;
+                var affectedPayments = await conn.ExecuteAsync(
+                    new CommandDefinition(updatePaymentSql, new { payment.PaymentId }, transaction: transaction, cancellationToken: ct));
 
-            var affectedOrders = await connection.ExecuteAsync(
-                updateOrderSql, new { OrderId = orderId }, transaction);
+                if (affectedPayments != 1)
+                    throw new InvalidOperationException("COD payment status could not be updated.");
 
-            if (affectedOrders != 1)
-                throw new InvalidOperationException("Order payment status could not be updated.");
+                const string updateOrderSql = """
+                    UPDATE dbo.Orders
+                    SET PaymentStatus = 'Paid'
+                    WHERE OrderId = @OrderId
+                      AND PaymentStatus <> 'Paid';
+                    """;
 
-            const string insertAuditSql = """
-                INSERT INTO dbo.PaymentStatusAuditLogs
-                    (PaymentId, AdminUserId, OldStatus, NewStatus,
-                     TransactionReference, Reason, ChangedAt)
-                VALUES
-                    (@PaymentId, @AdminUserId, @OldStatus, 'Succeeded',
-                     @TransactionReference, @Reason, SYSUTCDATETIME());
-                """;
+                var affectedOrders = await conn.ExecuteAsync(
+                    new CommandDefinition(updateOrderSql, new { OrderId = orderId }, transaction: transaction, cancellationToken: ct));
 
-            await connection.ExecuteAsync(
-                insertAuditSql,
-                new
-                {
-                    payment.PaymentId,
-                    AdminUserId = adminUserId,
-                    OldStatus = payment.Status,
-                    TransactionReference = normalizedRef,
-                    Reason = reason
-                },
-                transaction);
+                if (affectedOrders != 1)
+                    throw new InvalidOperationException("Order payment status could not be updated.");
 
-            transaction.Commit();
-            return PaymentStatusUpdateResult.Updated;
-        }
-        catch
-        {
-            TryRollback(transaction);
-            throw;
-        }
+                const string insertAuditSql = """
+                    INSERT INTO dbo.PaymentStatusAuditLogs
+                        (PaymentId, AdminUserId, OldStatus, NewStatus,
+                         TransactionReference, Reason, ChangedAt)
+                    VALUES
+                        (@PaymentId, @AdminUserId, @OldStatus, 'Succeeded',
+                         @TransactionReference, @Reason, SYSUTCDATETIME());
+                    """;
+
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        insertAuditSql,
+                        new
+                        {
+                            payment.PaymentId,
+                            AdminUserId = adminUserId,
+                            OldStatus = payment.Status,
+                            TransactionReference = normalizedRef,
+                            Reason = reason
+                        },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                return PaymentStatusUpdateResult.Updated;
+            },
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Returns a bounded batch of Pending online payment IDs whose ExpiresAt <= SYSUTCDATETIME().
-    /// Excludes CashOnDelivery payments.
-    /// </summary>
     public async Task<IReadOnlyList<long>> GetExpiredPendingOnlinePaymentIdsAsync(
         int batchSize,
         CancellationToken cancellationToken = default)
@@ -532,11 +588,51 @@ public class PaymentRepository : IPaymentRepository
         return ids.AsList();
     }
 
-    /// <summary>
-    /// System-initiated expiration of a pending online payment. Atomically transitions to Cancelled and records an audit log.
-    /// Never expires COD payments or non-expired attempts.
-    /// </summary>
-    public async Task<PaymentStatusUpdateResult> ExpirePaymentAsync(long paymentId, string reason)
+    public async Task<T> ExecuteWithRefundLockAsync<T>(
+        long paymentId,
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        if (paymentId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(paymentId));
+
+        ArgumentNullException.ThrowIfNull(operation);
+
+        using var connection = _connectionFactory.CreateConnection();
+
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
+            {
+                const string lockSql = """
+                    DECLARE @lockResult INT;
+                    EXEC @lockResult = sp_getapplock
+                        @Resource = @ResourceName,
+                        @LockMode = N'Exclusive',
+                        @LockOwner = N'Transaction',
+                        @LockTimeout = 10000;
+                    SELECT @lockResult;
+                    """;
+
+                var lockResult = await conn.ExecuteScalarAsync<int>(
+                    new CommandDefinition(
+                        lockSql,
+                        new { ResourceName = $"PaymentRefund:{paymentId}" },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                if (lockResult < 0)
+                    throw new InvalidOperationException("A refund is already in progress for this payment.");
+
+                return await operation(ct);
+            },
+            cancellationToken);
+    }
+
+    public async Task<PaymentStatusUpdateResult> ExpirePaymentAsync(
+        long paymentId,
+        string reason,
+        CancellationToken cancellationToken = default)
     {
         if (paymentId <= 0)
             throw new ArgumentOutOfRangeException(nameof(paymentId));
@@ -553,7 +649,8 @@ public class PaymentRepository : IPaymentRepository
             normalizedReference: null,
             adminUserId: null,
             reason: reason,
-            origin: UpdateOrigin.SystemExpiration);
+            origin: UpdateOrigin.SystemExpiration,
+            cancellationToken: cancellationToken);
     }
 
     private async Task<PaymentStatusUpdateResult> ApplyStatusUpdateAsync(
@@ -562,255 +659,251 @@ public class PaymentRepository : IPaymentRepository
         string? normalizedReference,
         long? adminUserId,
         string? reason,
-        UpdateOrigin origin)
+        UpdateOrigin origin,
+        CancellationToken cancellationToken)
     {
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
         try
         {
-            // First read only the immutable OrderId. Do not take a payment update lock yet.
-            const string findOrderIdSql = """
-                SELECT OrderId
-                FROM dbo.Payments
-                WHERE PaymentId = @PaymentId;
-                """;
-
-            var orderId = await connection.QuerySingleOrDefaultAsync<long?>(
-                findOrderIdSql, new { PaymentId = paymentId }, transaction);
-
-            if (!orderId.HasValue)
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.NotFound;
-            }
-
-            // Lock order first. CreateAsync and all status updates use this same lock order.
-            const string orderSql = """
-                SELECT OrderId, Status AS OrderStatus, PaymentStatus AS OrderPaymentStatus,
-                       PaymentMethod, TotalAmount
-                FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId;
-                """;
-
-            var order = await connection.QuerySingleOrDefaultAsync<OrderPaymentStatusSnapshot>(
-                orderSql, new { OrderId = orderId.Value }, transaction);
-
-            if (order is null)
-                throw new InvalidOperationException("The order associated with this payment was not found.");
-
-            // Now lock the payment row after acquiring the order lock.
-            const string paymentSql = """
-                SELECT PaymentId, OrderId, Provider, ProviderReference, Status, Amount, ExpiresAt
-                FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
-                WHERE PaymentId = @PaymentId AND OrderId = @OrderId;
-                """;
-
-            var payment = await connection.QuerySingleOrDefaultAsync<PaymentStatusSnapshot>(
-                paymentSql,
-                new { PaymentId = paymentId, OrderId = orderId.Value },
-                transaction);
-
-            if (payment is null)
-            {
-                transaction.Rollback();
-                return PaymentStatusUpdateResult.NotFound;
-            }
-
-            var isCodPayment = Order.IsCashOnDelivery(order.PaymentMethod) ||
-                               string.Equals(payment.Provider, Order.CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase);
-
-            if (origin == UpdateOrigin.ProviderCallback && isCodPayment)
-                throw new InvalidOperationException(
-                    "Cash on Delivery payments cannot be modified through online provider callbacks.");
-
-            if (origin == UpdateOrigin.SystemExpiration)
-            {
-                if (isCodPayment)
-                    throw new InvalidOperationException("Cash on Delivery payments cannot be expired.");
-
-                if (payment.ExpiresAt.HasValue && NormalizeUtc(payment.ExpiresAt.Value) > DateTime.UtcNow)
-                    throw new InvalidOperationException("Cannot expire a payment before its expiration timestamp.");
-            }
-
-            // Enforce provider-reference uniqueness before both normal updates and retries.
-            if (normalizedReference is not null)
-            {
-                const string duplicateReferenceSql = """
-                    SELECT TOP (1) PaymentId
-                    FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
-                    WHERE Provider = @Provider
-                      AND ProviderReference = @ProviderReference
-                      AND PaymentId <> @PaymentId;
-                    """;
-
-                var duplicatePaymentId = await connection.QuerySingleOrDefaultAsync<long?>(
-                    duplicateReferenceSql,
-                    new
-                    {
-                        payment.Provider,
-                        ProviderReference = normalizedReference,
-                        PaymentId = paymentId
-                    },
-                    transaction);
-
-                if (duplicatePaymentId.HasValue)
-                    throw new InvalidOperationException(
-                        "Transaction reference is already associated with another payment.");
-            }
-
-            // Idempotent retry: same status is accepted, but conflicting references are rejected.
-            if (string.Equals(payment.Status, newStatus, StringComparison.OrdinalIgnoreCase))
-            {
-                if (normalizedReference is not null &&
-                    payment.ProviderReference is not null &&
-                    !string.Equals(payment.ProviderReference, normalizedReference,
-                        StringComparison.OrdinalIgnoreCase))
+            return await DbTransactionHelper.ExecuteAsync(
+                connection,
+                async (conn, transaction, ct) =>
                 {
-                    throw new InvalidOperationException(
-                        "Payment has already been finalized with a different transaction reference.");
-                }
-
-                // If the first request did not include a reference, safely attach it on retry.
-                if (normalizedReference is not null && payment.ProviderReference is null)
-                {
-                    const string attachReferenceSql = """
-                        UPDATE dbo.Payments
-                        SET ProviderReference = @ProviderReference
-                        WHERE PaymentId = @PaymentId
-                          AND ProviderReference IS NULL;
+                    const string findOrderIdSql = """
+                        SELECT OrderId
+                        FROM dbo.Payments
+                        WHERE PaymentId = @PaymentId;
                         """;
 
-                    await connection.ExecuteAsync(
-                        attachReferenceSql,
-                        new { PaymentId = paymentId, ProviderReference = normalizedReference },
-                        transaction);
-                }
+                    var orderId = await conn.QuerySingleOrDefaultAsync<long?>(
+                        new CommandDefinition(findOrderIdSql, new { PaymentId = paymentId }, transaction: transaction, cancellationToken: ct));
 
-                transaction.Commit();
-                return PaymentStatusUpdateResult.NoChange;
-            }
+                    if (!orderId.HasValue)
+                        return PaymentStatusUpdateResult.NotFound;
 
-            if (!AllowedTransitions.TryGetValue(payment.Status, out var allowed) ||
-                !allowed.Contains(newStatus))
-            {
-                throw new InvalidOperationException(
-                    $"Payment cannot transition from '{payment.Status}' to '{newStatus}'.");
-            }
+                    const string orderSql = """
+                        SELECT OrderId, Status AS OrderStatus, PaymentStatus AS OrderPaymentStatus,
+                               PaymentMethod, TotalAmount
+                        FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+                        WHERE OrderId = @OrderId;
+                        """;
 
-            if (string.Equals(newStatus, "Succeeded", StringComparison.OrdinalIgnoreCase))
-            {
-                EnsureOrderCanBeMarkedPaid(order.OrderStatus, order.OrderPaymentStatus);
+                    var order = await conn.QuerySingleOrDefaultAsync<OrderPaymentStatusSnapshot>(
+                        new CommandDefinition(orderSql, new { OrderId = orderId.Value }, transaction: transaction, cancellationToken: ct));
 
-                // Defense in depth: even if historical or manually inserted data exists,
-                // only one payment for this order may become successful.
-                const string succeededPaymentSql = """
-                    SELECT TOP (1) PaymentId
-                    FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
-                    WHERE OrderId = @OrderId
-                      AND Status = 'Succeeded'
-                      AND PaymentId <> @PaymentId;
-                    """;
+                    if (order is null)
+                        throw new InvalidOperationException("The order associated with this payment was not found.");
 
-                var succeededPaymentId = await connection.QuerySingleOrDefaultAsync<long?>(
-                    succeededPaymentSql,
-                    new { OrderId = payment.OrderId, PaymentId = paymentId },
-                    transaction);
+                    const string paymentSql = """
+                        SELECT PaymentId, OrderId, Provider, ProviderReference, Status, Amount, ExpiresAt
+                        FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+                        WHERE PaymentId = @PaymentId AND OrderId = @OrderId;
+                        """;
 
-                if (succeededPaymentId.HasValue)
-                    throw new InvalidOperationException(
-                        "Another payment has already succeeded for this order.");
-            }
+                    var payment = await conn.QuerySingleOrDefaultAsync<PaymentStatusSnapshot>(
+                        new CommandDefinition(
+                            paymentSql,
+                            new { PaymentId = paymentId, OrderId = orderId.Value },
+                            transaction: transaction,
+                            cancellationToken: ct));
 
-            const string updatePaymentSql = """
-                UPDATE dbo.Payments
-                SET Status = @NewStatus,
-                    ProviderReference = COALESCE(@ProviderReference, ProviderReference),
-                    PaidAt = CASE
-                        WHEN @NewStatus = 'Succeeded' THEN COALESCE(PaidAt, SYSUTCDATETIME())
-                        ELSE PaidAt
-                    END
-                WHERE PaymentId = @PaymentId;
-                """;
+                    if (payment is null)
+                        return PaymentStatusUpdateResult.NotFound;
 
-            var affectedPayments = await connection.ExecuteAsync(
-                updatePaymentSql,
-                new
-                {
-                    PaymentId = paymentId,
-                    NewStatus = newStatus,
-                    ProviderReference = normalizedReference
+                    var isCodPayment = Order.IsCashOnDelivery(order.PaymentMethod) ||
+                                       string.Equals(payment.Provider, Order.CashOnDeliveryMethod, StringComparison.OrdinalIgnoreCase);
+
+                    if (origin == UpdateOrigin.ProviderCallback && isCodPayment)
+                        throw new InvalidOperationException(
+                            "Cash on Delivery payments cannot be modified through online provider callbacks.");
+
+                    if (origin == UpdateOrigin.SystemExpiration)
+                    {
+                        if (isCodPayment)
+                            throw new InvalidOperationException("Cash on Delivery payments cannot be expired.");
+
+                        if (payment.ExpiresAt.HasValue && NormalizeUtc(payment.ExpiresAt.Value) > DateTime.UtcNow)
+                            throw new InvalidOperationException("Cannot expire a payment before its expiration timestamp.");
+                    }
+
+                    if (normalizedReference is not null)
+                    {
+                        const string duplicateReferenceSql = """
+                            SELECT TOP (1) PaymentId
+                            FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+                            WHERE Provider = @Provider
+                              AND ProviderReference = @ProviderReference
+                              AND PaymentId <> @PaymentId;
+                            """;
+
+                        var duplicatePaymentId = await conn.QuerySingleOrDefaultAsync<long?>(
+                            new CommandDefinition(
+                                duplicateReferenceSql,
+                                new
+                                {
+                                    payment.Provider,
+                                    ProviderReference = normalizedReference,
+                                    PaymentId = paymentId
+                                },
+                                transaction: transaction,
+                                cancellationToken: ct));
+
+                        if (duplicatePaymentId.HasValue)
+                            throw new InvalidOperationException(
+                                "Transaction reference is already associated with another payment.");
+                    }
+
+                    if (string.Equals(payment.Status, newStatus, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (normalizedReference is not null &&
+                            payment.ProviderReference is not null &&
+                            !string.Equals(payment.ProviderReference, normalizedReference,
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException(
+                                "Payment has already been finalized with a different transaction reference.");
+                        }
+
+                        if (normalizedReference is not null && payment.ProviderReference is null)
+                        {
+                            const string attachReferenceSql = """
+                                UPDATE dbo.Payments
+                                SET ProviderReference = @ProviderReference
+                                WHERE PaymentId = @PaymentId
+                                  AND ProviderReference IS NULL;
+                                """;
+
+                            await conn.ExecuteAsync(
+                                new CommandDefinition(
+                                    attachReferenceSql,
+                                    new { PaymentId = paymentId, ProviderReference = normalizedReference },
+                                    transaction: transaction,
+                                    cancellationToken: ct));
+                        }
+
+                        return PaymentStatusUpdateResult.NoChange;
+                    }
+
+                    if (!AllowedTransitions.TryGetValue(payment.Status, out var allowed) ||
+                        !allowed.Contains(newStatus))
+                    {
+                        throw new InvalidOperationException(
+                            $"Payment cannot transition from '{payment.Status}' to '{newStatus}'.");
+                    }
+
+                    if (string.Equals(newStatus, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        EnsureOrderCanBeMarkedPaid(order.OrderStatus, order.OrderPaymentStatus);
+
+                        const string succeededPaymentSql = """
+                            SELECT TOP (1) PaymentId
+                            FROM dbo.Payments WITH (UPDLOCK, HOLDLOCK)
+                            WHERE OrderId = @OrderId
+                              AND Status = 'Succeeded'
+                              AND PaymentId <> @PaymentId;
+                            """;
+
+                        var succeededPaymentId = await conn.QuerySingleOrDefaultAsync<long?>(
+                            new CommandDefinition(
+                                succeededPaymentSql,
+                                new { OrderId = payment.OrderId, PaymentId = paymentId },
+                                transaction: transaction,
+                                cancellationToken: ct));
+
+                        if (succeededPaymentId.HasValue)
+                            throw new InvalidOperationException(
+                                "Another payment has already succeeded for this order.");
+                    }
+
+                    const string updatePaymentSql = """
+                        UPDATE dbo.Payments
+                        SET Status = @NewStatus,
+                            ProviderReference = COALESCE(@ProviderReference, ProviderReference),
+                            PaidAt = CASE
+                                WHEN @NewStatus = 'Succeeded' THEN COALESCE(PaidAt, SYSUTCDATETIME())
+                                ELSE PaidAt
+                            END
+                        WHERE PaymentId = @PaymentId;
+                        """;
+
+                    var affectedPayments = await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            updatePaymentSql,
+                            new
+                            {
+                                PaymentId = paymentId,
+                                NewStatus = newStatus,
+                                ProviderReference = normalizedReference
+                            },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    if (affectedPayments != 1)
+                        throw new InvalidOperationException("Payment status could not be updated.");
+
+                    var targetOrderPaymentStatus = ResolveOrderPaymentStatus(
+                        newStatus, order.OrderPaymentStatus);
+
+                    if (!string.Equals(targetOrderPaymentStatus, order.OrderPaymentStatus,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        const string updateOrderSql = """
+                            UPDATE dbo.Orders
+                            SET PaymentStatus = @PaymentStatus
+                            WHERE OrderId = @OrderId;
+                            """;
+
+                        var affectedOrders = await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                updateOrderSql,
+                                new
+                                {
+                                    OrderId = order.OrderId,
+                                    PaymentStatus = targetOrderPaymentStatus
+                                },
+                                transaction: transaction,
+                                cancellationToken: ct));
+
+                        if (affectedOrders != 1)
+                            throw new InvalidOperationException("Order payment status could not be updated.");
+                    }
+
+                    if (adminUserId.HasValue || !string.IsNullOrWhiteSpace(reason))
+                    {
+                        const string insertAuditSql = """
+                            INSERT INTO dbo.PaymentStatusAuditLogs
+                                (PaymentId, AdminUserId, OldStatus, NewStatus,
+                                 TransactionReference, Reason, ChangedAt)
+                            VALUES
+                                (@PaymentId, @AdminUserId, @OldStatus, @NewStatus,
+                                 @TransactionReference, @Reason, SYSUTCDATETIME());
+                            """;
+
+                        await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                insertAuditSql,
+                                new
+                                {
+                                    PaymentId = paymentId,
+                                    AdminUserId = adminUserId,
+                                    OldStatus = payment.Status,
+                                    NewStatus = newStatus,
+                                    TransactionReference = normalizedReference,
+                                    Reason = reason ?? "Status update"
+                                },
+                                transaction: transaction,
+                                cancellationToken: ct));
+                    }
+
+                    return PaymentStatusUpdateResult.Updated;
                 },
-                transaction);
-
-            if (affectedPayments != 1)
-                throw new InvalidOperationException("Payment status could not be updated.");
-
-            var targetOrderPaymentStatus = ResolveOrderPaymentStatus(
-                newStatus, order.OrderPaymentStatus);
-
-            if (!string.Equals(targetOrderPaymentStatus, order.OrderPaymentStatus,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                const string updateOrderSql = """
-                    UPDATE dbo.Orders
-                    SET PaymentStatus = @PaymentStatus
-                    WHERE OrderId = @OrderId;
-                    """;
-
-                var affectedOrders = await connection.ExecuteAsync(
-                    updateOrderSql,
-                    new
-                    {
-                        OrderId = order.OrderId,
-                        PaymentStatus = targetOrderPaymentStatus
-                    },
-                    transaction);
-
-                if (affectedOrders != 1)
-                    throw new InvalidOperationException("Order payment status could not be updated.");
-            }
-
-            // Record audit log if this is an admin action or if a reason was provided (e.g. system expiration).
-            if (adminUserId.HasValue || !string.IsNullOrWhiteSpace(reason))
-            {
-                const string insertAuditSql = """
-                    INSERT INTO dbo.PaymentStatusAuditLogs
-                        (PaymentId, AdminUserId, OldStatus, NewStatus,
-                         TransactionReference, Reason, ChangedAt)
-                    VALUES
-                        (@PaymentId, @AdminUserId, @OldStatus, @NewStatus,
-                         @TransactionReference, @Reason, SYSUTCDATETIME());
-                    """;
-
-                await connection.ExecuteAsync(
-                    insertAuditSql,
-                    new
-                    {
-                        PaymentId = paymentId,
-                        AdminUserId = adminUserId,
-                        OldStatus = payment.Status,
-                        NewStatus = newStatus,
-                        TransactionReference = normalizedReference,
-                        Reason = reason ?? "Status update"
-                    },
-                    transaction);
-            }
-
-            transaction.Commit();
-            return PaymentStatusUpdateResult.Updated;
+                cancellationToken);
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
-            TryRollback(transaction);
             throw new InvalidOperationException(
                 "A duplicate payment transaction reference or active payment was detected.", ex);
-        }
-        catch
-        {
-            TryRollback(transaction);
-            throw;
         }
     }
 
@@ -864,12 +957,6 @@ public class PaymentRepository : IPaymentRepository
     private static string? NormalizeReference(string? reference) =>
         string.IsNullOrWhiteSpace(reference) ? null : reference.Trim();
 
-    private static void TryRollback(IDbTransaction transaction)
-    {
-        try { transaction.Rollback(); }
-        catch { /* Preserve the original exception. */ }
-    }
-
     private static bool IsKnownStatus(string status) =>
         status.Equals("Pending", StringComparison.OrdinalIgnoreCase) ||
         status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase) ||
@@ -904,7 +991,6 @@ public class PaymentRepository : IPaymentRepository
 
         if (string.Equals(newPaymentStatus, "Failed", StringComparison.OrdinalIgnoreCase))
         {
-            // A late failure must never downgrade an order already paid or refunded.
             if (string.Equals(currentOrderPaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(currentOrderPaymentStatus, "Refunded", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(currentOrderPaymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase))
@@ -915,7 +1001,6 @@ public class PaymentRepository : IPaymentRepository
             return "Failed";
         }
 
-        // Pending and Cancelled do not change the order's current payment status.
         return currentOrderPaymentStatus;
     }
 

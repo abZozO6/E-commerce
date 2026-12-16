@@ -1,20 +1,16 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Carts;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+﻿using System.Threading;
 using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Carts;
 
-namespace Ecommerce.Application_BAL_.Interfaces
+namespace Ecommerce.Application_BAL_.Interfaces;
+
+public interface ICartService
 {
-    public interface ICartService
-    {
-        Task<CartDto?> GetByUserIdAsync(long userId);
+    Task<CartDto?> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default);
 
-        Task<CartDto> GetOrCreateAsync(long userId);
+    Task<CartDto> GetOrCreateAsync(long userId, CancellationToken cancellationToken = default);
 
-        Task<bool> TouchUpdatedAtAsync(long userId);
+    Task<bool> TouchUpdatedAtAsync(long userId, CancellationToken cancellationToken = default);
 
-        Task<bool> DeleteAsync(long userId);
-    }
+    Task<bool> DeleteAsync(long userId, CancellationToken cancellationToken = default);
 }

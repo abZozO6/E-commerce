@@ -1,4 +1,5 @@
 using Ecommerce.API.Extensions;
+using Ecommerce.Application_BAL_.DTOs.Common;
 using Ecommerce.Application_BAL_.DTOs.Products;
 using Ecommerce.Application_BAL_.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -17,35 +18,64 @@ public class ProductReviewsController : ControllerBase
         _reviewService = reviewService;
     }
 
+    /// <summary>Gets paginated reviews for a product.</summary>
     // GET: api/products/5/reviews
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<ProductReviewDto>>> GetByProductId(long productId)
+    [ProducesResponseType(typeof(PagedResult<ProductReviewDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PagedResult<ProductReviewDto>>> GetByProductId(
+        long productId,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var reviews = await _reviewService.GetByProductIdAsync(productId);
+        var reviews = await _reviewService.GetPagedByProductIdAsync(productId, pageNumber, pageSize, cancellationToken);
         return Ok(reviews);
     }
 
+    /// <summary>Gets paginated detailed reviews with reviewer information for a product.</summary>
     // GET: api/products/5/reviews/details
     [HttpGet("details")]
-    public async Task<ActionResult<IEnumerable<ProductReviewDetailsDto>>> GetDetailsByProductId(long productId)
+    [ProducesResponseType(typeof(PagedResult<ProductReviewDetailsDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PagedResult<ProductReviewDetailsDto>>> GetDetailsByProductId(
+        long productId,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var details = await _reviewService.GetDetailsByProductIdAsync(productId);
+        var details = await _reviewService.GetPagedDetailsByProductIdAsync(productId, pageNumber, pageSize, cancellationToken);
         return Ok(details);
     }
 
+    /// <summary>Gets the rating summary for a product.</summary>
     // GET: api/products/5/reviews/summary
     [HttpGet("summary")]
-    public async Task<ActionResult<ProductRatingSummaryDto>> GetRatingSummary(long productId)
+    [ProducesResponseType(typeof(ProductRatingSummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductRatingSummaryDto>> GetRatingSummary(
+        long productId,
+        CancellationToken cancellationToken = default)
     {
-        var summary = await _reviewService.GetRatingSummaryAsync(productId);
+        var summary = await _reviewService.GetRatingSummaryAsync(productId, cancellationToken);
         return Ok(summary);
     }
 
+    /// <summary>Gets a single review for a product by review ID.</summary>
     // GET: api/products/5/reviews/10
     [HttpGet("{reviewId:long}")]
-    public async Task<ActionResult<ProductReviewDto>> GetById(long productId, long reviewId)
+    [ProducesResponseType(typeof(ProductReviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ProductReviewDto>> GetById(
+        long productId,
+        long reviewId,
+        CancellationToken cancellationToken = default)
     {
-        var review = await _reviewService.GetByIdAsync(reviewId);
+        var review = await _reviewService.GetByIdAsync(reviewId, cancellationToken);
 
         if (review is null || review.ProductId != productId)
             return NotFound();
@@ -53,15 +83,25 @@ public class ProductReviewsController : ControllerBase
         return Ok(review);
     }
 
+    /// <summary>Creates a review for a product as the authenticated user.</summary>
     // POST: api/products/5/reviews
     [Authorize]
     [HttpPost]
-    public async Task<ActionResult<ProductReviewDto>> Create(long productId, CreateProductReviewDto dto)
+    [ProducesResponseType(typeof(ProductReviewDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ProductReviewDto>> Create(
+        long productId,
+        CreateProductReviewDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var review = await _reviewService.CreateAsync(productId, userId, dto);
+        var review = await _reviewService.CreateAsync(productId, userId, dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -69,15 +109,24 @@ public class ProductReviewsController : ControllerBase
             review);
     }
 
+    /// <summary>Updates a review written by the authenticated user.</summary>
     // PUT: api/products/5/reviews/10
     [Authorize]
     [HttpPut("{reviewId:long}")]
-    public async Task<IActionResult> Update(long productId, long reviewId, UpdateProductReviewDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Update(
+        long productId,
+        long reviewId,
+        UpdateProductReviewDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool updated = await _reviewService.UpdateAsync(productId, reviewId, userId, dto);
+        bool updated = await _reviewService.UpdateAsync(productId, reviewId, userId, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -85,16 +134,24 @@ public class ProductReviewsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Deletes a review owned by the authenticated user (or any review if Admin).</summary>
     // DELETE: api/products/5/reviews/10
     [Authorize]
     [HttpDelete("{reviewId:long}")]
-    public async Task<IActionResult> Delete(long productId, long reviewId)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(
+        long productId,
+        long reviewId,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
         bool isAdmin = User.IsInRole("Admin");
-        bool deleted = await _reviewService.DeleteAsync(productId, reviewId, userId, isAdmin);
+        bool deleted = await _reviewService.DeleteAsync(productId, reviewId, userId, isAdmin, cancellationToken);
 
         if (!deleted)
             return NotFound();
@@ -102,18 +159,22 @@ public class ProductReviewsController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Gets paginated product reviews written by the authenticated user.</summary>
     // GET: api/reviews/my
     [Authorize]
     [HttpGet("/api/reviews/my")]
-    public async Task<ActionResult<IEnumerable<ProductReviewDto>>> GetMyReviews()
+    [ProducesResponseType(typeof(PagedResult<ProductReviewDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<PagedResult<ProductReviewDto>>> GetMyReviews(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var reviews = await _reviewService.GetByUserIdAsync(userId);
+        var reviews = await _reviewService.GetPagedByUserIdAsync(userId, pageNumber, pageSize, cancellationToken);
         return Ok(reviews);
     }
-
-    private bool TryGetUserId(out long userId) =>
-        User.TryGetAuthenticatedUserId(out userId);
 }

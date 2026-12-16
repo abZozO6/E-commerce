@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
@@ -16,15 +18,15 @@ public class PaymentStatusAuditRepository : IPaymentStatusAuditRepository
         _connectionFactory = connectionFactory;
     }
 
-    /// <summary>
-    /// Retrieves all audit records for a payment, newest first.
-    /// </summary>
-    public async Task<IEnumerable<PaymentStatusAuditLog>> GetByPaymentIdAsync(long paymentId)
+    public async Task<IEnumerable<PaymentStatusAuditLog>> GetByPaymentIdAsync(
+        long paymentId,
+        CancellationToken cancellationToken = default)
     {
         if (paymentId <= 0)
             throw new ArgumentOutOfRangeException(nameof(paymentId));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT
@@ -42,6 +44,6 @@ public class PaymentStatusAuditRepository : IPaymentStatusAuditRepository
             """;
 
         return await connection.QueryAsync<PaymentStatusAuditLog>(
-            sql, new { PaymentId = paymentId });
+            new CommandDefinition(sql, new { PaymentId = paymentId }, cancellationToken: cancellationToken));
     }
 }

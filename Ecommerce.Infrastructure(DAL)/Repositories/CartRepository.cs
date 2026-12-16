@@ -1,11 +1,11 @@
-﻿using Dapper;
+﻿using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
-using System.Data.Common;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
-
 
 public class CartRepository : ICartRepository
 {
@@ -16,9 +16,10 @@ public class CartRepository : ICartRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<Cart?> GetByIdAsync(long cartId)
+    public async Task<Cart?> GetByIdAsync(long cartId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CartId, UserId, CreatedAt, UpdatedAt
@@ -27,13 +28,13 @@ public class CartRepository : ICartRepository
             """;
 
         return await connection.QueryFirstOrDefaultAsync<Cart>(
-            sql,
-            new { CartId = cartId });
+            new CommandDefinition(sql, new { CartId = cartId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Cart?> GetByUserIdAsync(long userId)
+    public async Task<Cart?> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CartId, UserId, CreatedAt, UpdatedAt
@@ -42,16 +43,13 @@ public class CartRepository : ICartRepository
             """;
 
         return await connection.QueryFirstOrDefaultAsync<Cart>(
-            sql,
-            new { UserId = userId });
+            new CommandDefinition(sql, new { UserId = userId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Cart> GetOrCreateByUserIdAsync(long userId)
+    public async Task<Cart> GetOrCreateByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
 
-    // UPDLOCK prevents conflicting operations while checking whether the cart exists.
-   //  HOLDLOCK keeps the locks until the transaction ends, helping prevent duplicate cart creation.
         const string sql = """
             IF NOT EXISTS (
                 SELECT 1
@@ -70,21 +68,23 @@ public class CartRepository : ICartRepository
 
         return await DbTransactionHelper.ExecuteAsync(
             connection,
-            async (conn, transaction, cancellationToken) =>
+            async (conn, transaction, ct) =>
             {
                 var command = new CommandDefinition(
                     sql,
                     new { UserId = userId },
                     transaction: transaction,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: ct);
 
                 return await conn.QuerySingleAsync<Cart>(command);
-            });
+            },
+            cancellationToken);
     }
 
-    public async Task<bool> TouchUpdatedAtAsync(long cartId)
+    public async Task<bool> TouchUpdatedAtAsync(long cartId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Carts
@@ -93,13 +93,12 @@ public class CartRepository : ICartRepository
             """;
 
         var rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new { CartId = cartId });
+            new CommandDefinition(sql, new { CartId = cartId }, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
 
-    public async Task<bool> DeleteByUserIdAsync(long userId)
+    public async Task<bool> DeleteByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
 
@@ -129,15 +128,16 @@ public class CartRepository : ICartRepository
 
         return await DbTransactionHelper.ExecuteAsync(
             connection,
-            async (conn, transaction, cancellationToken) =>
+            async (conn, transaction, ct) =>
             {
                 var command = new CommandDefinition(
                     sql,
                     new { UserId = userId },
                     transaction: transaction,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: ct);
 
                 return await conn.ExecuteScalarAsync<bool>(command);
-            });
+            },
+            cancellationToken);
     }
 }

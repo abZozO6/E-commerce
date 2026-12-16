@@ -28,7 +28,8 @@ BEGIN
         NewStatus           NVARCHAR(30)                    NOT NULL,
         TransactionReference NVARCHAR(200)                  NULL,
         Reason              NVARCHAR(500)                   NOT NULL,
-        ChangedAt           DATETIME2(7)    NOT NULL        DEFAULT SYSUTCDATETIME(),
+        ChangedAt           DATETIME2(7)    NOT NULL
+            CONSTRAINT DF_PaymentStatusAuditLogs_ChangedAt DEFAULT SYSUTCDATETIME(),
 
         CONSTRAINT PK_PaymentStatusAuditLogs
             PRIMARY KEY CLUSTERED (AuditLogId),

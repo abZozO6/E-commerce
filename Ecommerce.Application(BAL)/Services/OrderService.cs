@@ -1,4 +1,11 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Orders;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Common;
+using Ecommerce.Application_BAL_.DTOs.Orders;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
@@ -58,55 +65,86 @@ public class OrderService : IOrderService
         _logger = logger ?? NullLogger<OrderService>.Instance;
     }
 
-    // Customer: retrieve the current user's orders.
-    public async Task<IEnumerable<OrderDto>> GetMyOrdersAsync(long userId)
+    public async Task<IEnumerable<OrderDto>> GetMyOrdersAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(userId, nameof(userId));
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var orders = await _orderRepository.GetByUserIdAsync(userId);
-        return await MapOrdersToDtosAsync(orders);
+        var orders = await _orderRepository.GetByUserIdAsync(userId, cancellationToken);
+        return await MapOrdersToDtosAsync(orders, cancellationToken);
     }
 
-    // Customer: retrieve one order only when it belongs to the current user.
-    public async Task<OrderDto?> GetMyOrderByIdAsync(long orderId, long userId)
+    public async Task<PagedResult<OrderDto>> GetMyOrdersPagedAsync(
+        long userId,
+        int pageNumber = PaginationHelper.DefaultPageNumber,
+        int pageSize = PaginationHelper.DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateId(userId, nameof(userId));
+        PaginationHelper.Validate(pageNumber, pageSize);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
+
+        var (items, totalCount) = await _orderRepository.GetPagedByUserIdAsync(
+            userId, pageNumber, pageSize, cancellationToken);
+        var dtos = await MapOrdersToDtosAsync(items, cancellationToken);
+        return PaginationHelper.ToPagedResult(dtos, totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<OrderDto?> GetMyOrderByIdAsync(
+        long orderId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(userId, nameof(userId));
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var order = await _orderRepository.GetByIdAsync(orderId);
+        var order = await _orderRepository.GetByIdAsync(orderId, cancellationToken);
 
         if (order is null || order.UserId != userId)
             return null;
 
-        return await MapToDtoAsync(order);
+        return await MapToDtoAsync(order, cancellationToken);
     }
 
-    // Admin: retrieve all orders, optionally filtered by status.
-    // Protect this method with [Authorize(Roles = "Admin")] at the API layer.
-    public async Task<IEnumerable<OrderDto>> GetAllOrdersAsync(string? status = null)
+    public async Task<IEnumerable<OrderDto>> GetAllOrdersAsync(
+        string? status = null,
+        CancellationToken cancellationToken = default)
     {
-        var orders = await _orderRepository.GetAllAsync(status);
-        return await MapOrdersToDtosAsync(orders);
+        var orders = await _orderRepository.GetAllAsync(status, cancellationToken);
+        return await MapOrdersToDtosAsync(orders, cancellationToken);
     }
 
-    // Admin: retrieve any order by ID.
-    // Protect this method with [Authorize(Roles = "Admin")] at the API layer.
-    public async Task<OrderDto?> GetOrderByIdAsync(long orderId)
+    public async Task<PagedResult<OrderDto>> GetAllOrdersPagedAsync(
+        string? status = null,
+        int pageNumber = PaginationHelper.DefaultPageNumber,
+        int pageSize = PaginationHelper.DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        PaginationHelper.Validate(pageNumber, pageSize);
+
+        var (items, totalCount) = await _orderRepository.GetPagedAllAsync(
+            status, pageNumber, pageSize, cancellationToken);
+        var dtos = await MapOrdersToDtosAsync(items, cancellationToken);
+        return PaginationHelper.ToPagedResult(dtos, totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<OrderDto?> GetOrderByIdAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
 
-        var order = await _orderRepository.GetByIdAsync(orderId);
-        return order is null ? null : await MapToDtoAsync(order);
+        var order = await _orderRepository.GetByIdAsync(orderId, cancellationToken);
+        return order is null ? null : await MapToDtoAsync(order, cancellationToken);
     }
 
-    /// <summary>
-    /// Creates an order from the authenticated user's cart.
-    /// Prices, quantities, product names, SKU, and discount totals are not trusted
-    /// from the client; the repository verifies the critical values in one transaction.
-    /// </summary>
-    public async Task<long> CreateAsync(long userId, CreateOrderDto dto)
+    public async Task<long> CreateAsync(
+        long userId,
+        CreateOrderDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(userId, nameof(userId));
         ArgumentNullException.ThrowIfNull(dto);
@@ -121,52 +159,45 @@ public class OrderService : IOrderService
                 $"Unsupported payment method '{dto.PaymentMethod}'. Supported values: Card, Wallet, BankTransfer, CashOnDelivery.",
                 nameof(dto));
 
-        var user = await _userRepository.GetByIdAsync(userId);
-
-        if (user is null || user.IsDeleted || !user.IsActive)
-            throw new InvalidOperationException("User does not exist or is inactive.");
+        var user = await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
         if (string.IsNullOrWhiteSpace(user.FullName))
             throw new InvalidOperationException("The user's full name is required to create an order.");
 
-        // The address must exist and belong to the authenticated user.
-        var address = await _addressRepository.GetByIdAsync(dto.AddressId);
+        var address = await _addressRepository.GetByIdAsync(dto.AddressId, cancellationToken);
 
         if (address is null || address.UserId != userId)
             throw new KeyNotFoundException("Shipping address was not found.");
 
-        // A customer can check out only the cart associated with their own account.
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             throw new InvalidOperationException("Your cart is empty.");
 
-        var cartItems = (await _cartItemRepository.GetByCartIdAsync(cart.CartId)).ToList();
+        var cartItems = (await _cartItemRepository.GetByCartIdAsync(cart.CartId, cancellationToken)).ToList();
 
         if (cartItems.Count == 0)
             throw new InvalidOperationException("Your cart is empty.");
 
         var orderItems = new List<OrderItem>(cartItems.Count);
         var productRowVersions = new Dictionary<long, byte[]>(cartItems.Count);
+        var productsById = await _productRepository.GetByIdsAsync(
+            cartItems.Select(ci => ci.ProductId),
+            cancellationToken);
 
         foreach (var cartItem in cartItems)
         {
             if (cartItem.Quantity <= 0)
                 throw new InvalidOperationException("The cart contains an invalid quantity.");
 
-            var product = await _productRepository.GetByIdAsync(cartItem.ProductId);
-
-            if (product is null || !product.IsActive)
-                throw new InvalidOperationException(
-                    $"Product with ID {cartItem.ProductId} is unavailable.");
+            if (!productsById.TryGetValue(cartItem.ProductId, out var product) || !product.IsActive)
+                throw new InvalidOperationException($"Product with ID {cartItem.ProductId} is unavailable.");
 
             if (product.StockQuantity < cartItem.Quantity)
-                throw new InvalidOperationException(
-                    $"Insufficient stock for product '{product.Name}'.");
+                throw new InvalidOperationException($"Insufficient stock for product '{product.Name}'.");
 
             if (product.RowVersion is null || product.RowVersion.Length == 0)
-                throw new InvalidOperationException(
-                    $"Could not verify the current version of product '{product.Name}'.");
+                throw new InvalidOperationException($"Could not verify the current version of product '{product.Name}'.");
 
             orderItems.Add(new OrderItem
             {
@@ -181,17 +212,15 @@ public class OrderService : IOrderService
             productRowVersions.Add(product.ProductId, product.RowVersion);
         }
 
-        // Resolve the code to an ID. Coupon eligibility, usage limit, and discount
-        // calculation are checked again atomically inside CreateOrderWithTransactionAsync.
         long? couponId = null;
 
         if (!string.IsNullOrWhiteSpace(dto.CouponCode))
         {
             var normalizedCode = dto.CouponCode.Trim().ToUpperInvariant();
-            var coupon = await _couponRepository.GetByCodeAsync(normalizedCode);
+            var coupon = await _couponRepository.GetByCodeAsync(normalizedCode, cancellationToken);
 
             if (coupon is null)
-                throw new InvalidOperationException("Coupon code is invalid.");
+                throw new InvalidOperationException("This coupon is invalid or cannot be applied.");
 
             couponId = coupon.CouponId;
         }
@@ -206,7 +235,7 @@ public class OrderService : IOrderService
             PaymentMethod = normalizedPaymentMethod,
             Subtotal = orderItems.Sum(x => x.UnitPrice * x.Quantity),
             DiscountAmount = 0,
-            ShippingCost = 0, // Replace when the store's shipping policy is defined.
+            ShippingCost = 0,
             ShippingFullName = user.FullName,
             ShippingPhone = address.Phone,
             ShippingCity = address.City,
@@ -218,7 +247,8 @@ public class OrderService : IOrderService
             order,
             orderItems,
             productRowVersions,
-            cart.CartId);
+            cart.CartId,
+            cancellationToken);
 
         if (Order.IsCashOnDelivery(normalizedPaymentMethod))
         {
@@ -231,44 +261,29 @@ public class OrderService : IOrderService
         return orderId;
     }
 
-    // Customer: may cancel only their own Pending order.
-    // The repository additionally checks payment state and performs stock restoration atomically.
-    public async Task<bool> CancelMyOrderAsync(long orderId, long userId)
+    public async Task<OrderCancellationResult> CancelMyOrderAsync(
+        long orderId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(userId, nameof(userId));
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var order = await _orderRepository.GetByIdAsync(orderId);
-
-        if (order is null || order.UserId != userId)
-            return false;
-
-        if (!string.Equals(order.Status, "Pending", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        return await _orderRepository.CancelOrderWithTransactionAsync(
-            orderId,
-            userId);
+        return await _orderRepository.CancelOrderWithTransactionAsync(orderId, userId, cancellationToken);
     }
 
-    private async Task EnsureUserExistsAsync(long userId)
-    {
-        var user = await _userRepository.GetByIdAsync(userId);
-
-        if (user is null || user.IsDeleted || !user.IsActive)
-            throw new InvalidOperationException(
-                "User does not exist or is inactive.");
-    }
-
-    private async Task<IReadOnlyList<OrderDto>> MapOrdersToDtosAsync(IEnumerable<Order> orders)
+    private async Task<IReadOnlyList<OrderDto>> MapOrdersToDtosAsync(
+        IEnumerable<Order> orders,
+        CancellationToken cancellationToken)
     {
         var orderList = orders.ToList();
         if (orderList.Count == 0)
             return [];
 
         var allItems = await _orderItemRepository.GetByOrderIdsAsync(
-            orderList.Select(o => o.OrderId));
+            orderList.Select(o => o.OrderId),
+            cancellationToken);
 
         var itemsByOrderId = allItems.ToLookup(item => item.OrderId);
 
@@ -277,9 +292,9 @@ public class OrderService : IOrderService
             .ToList();
     }
 
-    private async Task<OrderDto> MapToDtoAsync(Order order)
+    private async Task<OrderDto> MapToDtoAsync(Order order, CancellationToken cancellationToken)
     {
-        var items = await _orderItemRepository.GetByOrderIdAsync(order.OrderId);
+        var items = await _orderItemRepository.GetByOrderIdAsync(order.OrderId, cancellationToken);
         return MapToDto(order, items);
     }
 
@@ -323,15 +338,11 @@ public class OrderService : IOrderService
             throw new ArgumentOutOfRangeException(parameterName, "ID must be greater than zero.");
     }
 
-    // ---------------------------------------------------------------------------
-    // Admin: atomic status update with audit logging
-    // ---------------------------------------------------------------------------
-
-    /// <inheritdoc/>
     public async Task<OrderStatusUpdateResult> AdminUpdateStatusAsync(
         long orderId,
         long adminUserId,
-        AdminUpdateOrderStatusDto dto)
+        AdminUpdateOrderStatusDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(adminUserId, nameof(adminUserId));
@@ -341,30 +352,36 @@ public class OrderService : IOrderService
             throw new ArgumentException("New status is required.", nameof(dto.NewStatus));
 
         var newStatus = Order.NormalizeStatus(dto.NewStatus);
-        var reason    = string.IsNullOrWhiteSpace(dto.Reason)
+        var reason = string.IsNullOrWhiteSpace(dto.Reason)
             ? "Status updated by administrator."
             : dto.Reason.Trim();
 
-        return await _orderRepository.AdminUpdateStatusAsync(orderId, newStatus, reason, adminUserId);
+        return await _orderRepository.AdminUpdateStatusAsync(
+            orderId,
+            newStatus,
+            reason,
+            adminUserId,
+            cancellationToken);
     }
 
-    /// <inheritdoc/>
-    public async Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(long orderId)
+    public async Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
 
-        var logs = await _auditRepository.GetByOrderIdAsync(orderId);
+        var logs = await _auditRepository.GetByOrderIdAsync(orderId, cancellationToken);
 
         return logs.Select(log => new OrderStatusAuditLogDto
         {
-            AuditLogId     = log.AuditLogId,
-            OrderId        = log.OrderId,
-            AdminUserId    = log.AdminUserId,
+            AuditLogId = log.AuditLogId,
+            OrderId = log.OrderId,
+            AdminUserId = log.AdminUserId,
             CustomerUserId = log.CustomerUserId,
-            OldStatus      = log.OldStatus,
-            NewStatus      = log.NewStatus,
-            Reason         = log.Reason,
-            ChangedAt      = log.ChangedAt
+            OldStatus = log.OldStatus,
+            NewStatus = log.NewStatus,
+            Reason = log.Reason,
+            ChangedAt = log.ChangedAt
         });
     }
 }

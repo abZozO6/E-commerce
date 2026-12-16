@@ -19,49 +19,74 @@ public class CartItemsController : ControllerBase
         _cartItemService = cartItemService;
     }
 
-    // GET: api/cart/items
+    /// <summary>
+    /// Returns all line items in the authenticated user's shopping cart.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<CartItemDto>>> GetMyCartItems()
+    [ProducesResponseType(typeof(IEnumerable<CartItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<IEnumerable<CartItemDto>>> GetMyCartItems(CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var items = await _cartItemService.GetMyCartItemsAsync(userId);
+        var items = await _cartItemService.GetMyCartItemsAsync(userId, cancellationToken);
         return Ok(items);
     }
 
-    // GET: api/cart/items/details
-    // GET: api/cart/details
+    /// <summary>
+    /// Returns enriched cart item details (product name, price, primary image) for the authenticated user.
+    /// </summary>
     [HttpGet("details")]
     [HttpGet("/api/cart/details")]
-    public async Task<ActionResult<IEnumerable<CartItemDetailsDto>>> GetMyCartDetails()
+    [ProducesResponseType(typeof(IEnumerable<CartItemDetailsDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<IEnumerable<CartItemDetailsDto>>> GetMyCartDetails(CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var details = await _cartItemService.GetMyCartDetailsAsync(userId);
+        var details = await _cartItemService.GetMyCartDetailsAsync(userId, cancellationToken);
         return Ok(details);
     }
 
-    // POST: api/cart/items
+    /// <summary>
+    /// Adds a product to the authenticated user's cart or increments its quantity within available stock.
+    /// </summary>
     [HttpPost]
-    public async Task<ActionResult<CartItemDto>> AddItem(AddCartItemDto dto)
+    [ProducesResponseType(typeof(CartItemDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<CartItemDto>> AddItem(AddCartItemDto dto, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var item = await _cartItemService.AddItemAsync(userId, dto);
+        var item = await _cartItemService.AddItemAsync(userId, dto, cancellationToken);
         return Ok(item);
     }
 
-    // PUT: api/cart/items/5
+    /// <summary>
+    /// Updates the quantity of an existing cart item within available product stock.
+    /// </summary>
     [HttpPut("{cartItemId:long}")]
-    public async Task<IActionResult> UpdateQuantity(long cartItemId, UpdateCartItemQuantityDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateQuantity(long cartItemId, UpdateCartItemQuantityDto dto, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool updated = await _cartItemService.UpdateQuantityAsync(userId, cartItemId, dto);
+        bool updated = await _cartItemService.UpdateQuantityAsync(userId, cartItemId, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -69,14 +94,21 @@ public class CartItemsController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/cart/items/5
+    /// <summary>
+    /// Removes a specific item from the authenticated user's shopping cart.
+    /// </summary>
     [HttpDelete("{cartItemId:long}")]
-    public async Task<IActionResult> RemoveItem(long cartItemId)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RemoveItem(long cartItemId, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool removed = await _cartItemService.RemoveItemAsync(userId, cartItemId);
+        bool removed = await _cartItemService.RemoveItemAsync(userId, cartItemId, cancellationToken);
 
         if (!removed)
             return NotFound();
@@ -84,21 +116,24 @@ public class CartItemsController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/cart/items
+    /// <summary>
+    /// Removes all items from the authenticated user's shopping cart.
+    /// </summary>
     [HttpDelete]
-    public async Task<IActionResult> ClearCart()
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ClearCart(CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool cleared = await _cartItemService.ClearCartAsync(userId);
+        bool cleared = await _cartItemService.ClearCartAsync(userId, cancellationToken);
 
         if (!cleared)
             return NotFound();
 
         return NoContent();
     }
-
-    private bool TryGetUserId(out long userId) =>
-        User.TryGetAuthenticatedUserId(out userId);
 }

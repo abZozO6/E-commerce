@@ -1,8 +1,12 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
-using System.Data;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
 
@@ -15,364 +19,298 @@ public class ProductImageRepository : IProductImageRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<ProductImage?> GetByIdAsync(long imageId)
+    public async Task<ProductImage?> GetByIdAsync(long imageId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT ProductImageId, ProductId, ImageUrl, AltText, DisplayOrder, IsPrimary
             FROM dbo.ProductImages
-            WHERE ProductImageId = @ProductImageId";
+            WHERE ProductImageId = @ProductImageId;
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<ProductImage>(
-            sql,
-            new { ProductImageId = imageId });
+            new CommandDefinition(sql, new { ProductImageId = imageId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<ProductImage>> GetByProductIdAsync(long productId)
+    public async Task<IEnumerable<ProductImage>> GetByProductIdAsync(
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT ProductImageId, ProductId, ImageUrl, AltText, DisplayOrder, IsPrimary
             FROM dbo.ProductImages
             WHERE ProductId = @ProductId
-            ORDER BY IsPrimary DESC, DisplayOrder ASC, ProductImageId ASC";
+            ORDER BY IsPrimary DESC, DisplayOrder ASC, ProductImageId ASC;
+            """;
 
         return await connection.QueryAsync<ProductImage>(
-            sql,
-            new { ProductId = productId });
+            new CommandDefinition(sql, new { ProductId = productId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<ProductImage?> GetMainImageByProductIdAsync(long productId)
+    public async Task<ProductImage?> GetMainImageByProductIdAsync(
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT ProductImageId, ProductId, ImageUrl, AltText, DisplayOrder, IsPrimary
             FROM dbo.ProductImages
-            WHERE ProductId = @ProductId AND IsPrimary = 1";
+            WHERE ProductId = @ProductId AND IsPrimary = 1;
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<ProductImage>(
-            sql,
-            new { ProductId = productId });
+            new CommandDefinition(sql, new { ProductId = productId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<long> CreateAsync(ProductImage image)
+    public async Task<long> CreateAsync(ProductImage image, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
 
         if (image.ProductId <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(image.ProductId),
-                "Product ID must be positive.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(image.ProductId), "Product ID must be positive.");
 
         if (string.IsNullOrWhiteSpace(image.ImageUrl))
-        {
-            throw new ArgumentException(
-                "Image URL is required.",
-                nameof(image));
-        }
+            throw new ArgumentException("Image URL is required.", nameof(image));
 
         using var connection = _connectionFactory.CreateConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
 
-        const string insertSql = @"
+        const string insertSql = """
             INSERT INTO dbo.ProductImages
                 (ProductId, ImageUrl, AltText, DisplayOrder, IsPrimary)
             VALUES
                 (@ProductId, @ImageUrl, @AltText, @DisplayOrder, @IsPrimary);
 
-            SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+            SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+            """;
 
         if (!image.IsPrimary)
         {
+            await connection.OpenAsync(cancellationToken);
             return await connection.ExecuteScalarAsync<long>(
-                insertSql,
-                image);
+                new CommandDefinition(insertSql, image, cancellationToken: cancellationToken));
         }
 
-        using var transaction =
-            connection.BeginTransaction(IsolationLevel.Serializable);
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
+            {
+                const string clearPrimarySql = """
+                    UPDATE dbo.ProductImages
+                    SET IsPrimary = 0
+                    WHERE ProductId = @ProductId AND IsPrimary = 1;
+                    """;
 
-        try
-        {
-            const string clearPrimarySql = @"
-                UPDATE dbo.ProductImages
-                SET IsPrimary = 0
-                WHERE ProductId = @ProductId AND IsPrimary = 1;";
+                await conn.ExecuteAsync(
+                    new CommandDefinition(clearPrimarySql, new { image.ProductId }, transaction: transaction, cancellationToken: ct));
 
-            await connection.ExecuteAsync(
-                clearPrimarySql,
-                new { image.ProductId },
-                transaction);
-
-            long imageId = await connection.ExecuteScalarAsync<long>(
-                insertSql,
-                image,
-                transaction);
-
-            transaction.Commit();
-
-            return imageId;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                return await conn.ExecuteScalarAsync<long>(
+                    new CommandDefinition(insertSql, image, transaction: transaction, cancellationToken: ct));
+            },
+            cancellationToken);
     }
 
-    public async Task<bool> SetMainImageAsync(long imageId,long productId)
+    public async Task<bool> SetMainImageAsync(
+        long imageId,
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
 
-        using var transaction =connection.BeginTransaction(IsolationLevel.Serializable);
-
-        try
-        {
-            const string verifySql = @"
-                SELECT ProductImageId
-                FROM dbo.ProductImages WITH (UPDLOCK, HOLDLOCK)
-                WHERE ProductImageId = @ProductImageId
-                  AND ProductId = @ProductId;";
-
-            var existingImage =
-                await connection.QuerySingleOrDefaultAsync<long?>(
-                    verifySql,
-                    new
-                    {
-                        ProductImageId = imageId,
-                        ProductId = productId
-                    },
-                    transaction);
-
-            if (existingImage is null)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return false;
-            }
+                const string verifySql = """
+                    SELECT ProductImageId
+                    FROM dbo.ProductImages WITH (UPDLOCK, HOLDLOCK)
+                    WHERE ProductImageId = @ProductImageId
+                      AND ProductId = @ProductId;
+                    """;
 
-            const string clearPrimarySql = @"
-                UPDATE dbo.ProductImages
-                SET IsPrimary = 0
-                WHERE ProductId = @ProductId AND IsPrimary = 1;";
+                var existingImage = await conn.QuerySingleOrDefaultAsync<long?>(
+                    new CommandDefinition(
+                        verifySql,
+                        new { ProductImageId = imageId, ProductId = productId },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-            await connection.ExecuteAsync(
-                clearPrimarySql,
-                new { ProductId = productId },
-                transaction);
+                if (existingImage is null)
+                    return false;
 
-            const string setPrimarySql = @"
-                UPDATE dbo.ProductImages
-                SET IsPrimary = 1
-                WHERE ProductImageId = @ProductImageId
-                  AND ProductId = @ProductId;";
+                const string clearPrimarySql = """
+                    UPDATE dbo.ProductImages
+                    SET IsPrimary = 0
+                    WHERE ProductId = @ProductId AND IsPrimary = 1;
+                    """;
 
-            int rowsAffected = await connection.ExecuteAsync(
-                setPrimarySql,
-                new
-                {
-                    ProductImageId = imageId,
-                    ProductId = productId
-                },
-                transaction);
+                await conn.ExecuteAsync(
+                    new CommandDefinition(clearPrimarySql, new { ProductId = productId }, transaction: transaction, cancellationToken: ct));
 
-            if (rowsAffected == 0)
-            {
-                transaction.Rollback();
-                return false;
-            }
+                const string setPrimarySql = """
+                    UPDATE dbo.ProductImages
+                    SET IsPrimary = 1
+                    WHERE ProductImageId = @ProductImageId
+                      AND ProductId = @ProductId;
+                    """;
 
-            transaction.Commit();
+                int rowsAffected = await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        setPrimarySql,
+                        new { ProductImageId = imageId, ProductId = productId },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-            return true;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                return rowsAffected > 0;
+            },
+            cancellationToken);
     }
 
-    public async Task<bool> UpdateAsync(ProductImage image)
+    public async Task<bool> UpdateAsync(ProductImage image, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
 
         if (image.ProductImageId <= 0 || image.ProductId <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(image),
-                "Image ID and product ID must be positive.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(image), "Image ID and product ID must be positive.");
 
         if (string.IsNullOrWhiteSpace(image.ImageUrl))
-        {
-            throw new ArgumentException(
-                "Image URL is required.",
-                nameof(image));
-        }
+            throw new ArgumentException("Image URL is required.", nameof(image));
 
         using var connection = _connectionFactory.CreateConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
 
-        const string updateSql = @"
+        const string updateSql = """
             UPDATE dbo.ProductImages
             SET ImageUrl = @ImageUrl,
                 AltText = @AltText,
                 DisplayOrder = @DisplayOrder,
                 IsPrimary = @IsPrimary
             WHERE ProductImageId = @ProductImageId
-              AND ProductId = @ProductId;";
+              AND ProductId = @ProductId;
+            """;
 
         if (!image.IsPrimary)
         {
+            await connection.OpenAsync(cancellationToken);
             int rowsAffected = await connection.ExecuteAsync(
-                updateSql,
-                image);
+                new CommandDefinition(updateSql, image, cancellationToken: cancellationToken));
 
             return rowsAffected > 0;
         }
 
-        using var transaction =
-            connection.BeginTransaction(IsolationLevel.Serializable);
-
-        try
-        {
-            const string verifySql = @"
-                SELECT ProductImageId
-                FROM dbo.ProductImages WITH (UPDLOCK, HOLDLOCK)
-                WHERE ProductImageId = @ProductImageId
-                  AND ProductId = @ProductId;";
-
-            var existingImage =
-                await connection.QuerySingleOrDefaultAsync<long?>(
-                    verifySql,
-                    new
-                    {
-                        image.ProductImageId,
-                        image.ProductId
-                    },
-                    transaction);
-
-            if (existingImage is null)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return false;
-            }
+                const string verifySql = """
+                    SELECT ProductImageId
+                    FROM dbo.ProductImages WITH (UPDLOCK, HOLDLOCK)
+                    WHERE ProductImageId = @ProductImageId
+                      AND ProductId = @ProductId;
+                    """;
 
-            const string clearPrimarySql = @"
-                UPDATE dbo.ProductImages
-                SET IsPrimary = 0
-                WHERE ProductId = @ProductId
-                  AND IsPrimary = 1
-                  AND ProductImageId <> @ProductImageId;";
+                var existingImage = await conn.QuerySingleOrDefaultAsync<long?>(
+                    new CommandDefinition(
+                        verifySql,
+                        new { image.ProductImageId, image.ProductId },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-            await connection.ExecuteAsync(
-                clearPrimarySql,
-                new
-                {
-                    image.ProductId,
-                    image.ProductImageId
-                },
-                transaction);
+                if (existingImage is null)
+                    return false;
 
-            int rowsAffected = await connection.ExecuteAsync(
-                updateSql,
-                image,
-                transaction);
+                const string clearPrimarySql = """
+                    UPDATE dbo.ProductImages
+                    SET IsPrimary = 0
+                    WHERE ProductId = @ProductId
+                      AND IsPrimary = 1
+                      AND ProductImageId <> @ProductImageId;
+                    """;
 
-            if (rowsAffected == 0)
-            {
-                transaction.Rollback();
-                return false;
-            }
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        clearPrimarySql,
+                        new { image.ProductId, image.ProductImageId },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-            transaction.Commit();
+                int rowsAffected = await conn.ExecuteAsync(
+                    new CommandDefinition(updateSql, image, transaction: transaction, cancellationToken: ct));
 
-            return true;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                return rowsAffected > 0;
+            },
+            cancellationToken);
     }
 
-
-    public async Task<bool> DeleteAsync(long imageId, long productId)
+    public async Task<bool> DeleteAsync(
+        long imageId,
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
 
-        using var transaction =
-            connection.BeginTransaction(IsolationLevel.Serializable);
-
-        try
-        {
-            const string deleteSql = @"
-            DELETE FROM dbo.ProductImages
-            WHERE ProductImageId = @ProductImageId
-              AND ProductId = @ProductId
-              AND IsPrimary = 1;
-
-            IF @@ROWCOUNT > 0
-            BEGIN
-                DECLARE @NextImageId BIGINT;
-
-                SELECT TOP 1 @NextImageId = ProductImageId
-                FROM dbo.ProductImages
-                WHERE ProductId = @ProductId
-                ORDER BY DisplayOrder ASC, ProductImageId ASC;
-
-                IF @NextImageId IS NOT NULL
-                BEGIN
-                    UPDATE dbo.ProductImages
-                    SET IsPrimary = 1
-                    WHERE ProductImageId = @NextImageId;
-                END
-            END
-        ";
-
-            // Handle deletion of a non-primary image separately.
-            const string deleteAnySql = @"
-            DELETE FROM dbo.ProductImages
-            WHERE ProductImageId = @ProductImageId
-              AND ProductId = @ProductId;";
-
-            int rowsAffected = await connection.ExecuteAsync(
-                deleteSql,
-                new { ProductImageId = imageId, ProductId = productId },
-                transaction);
-
-            if (rowsAffected == 0)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
             {
-                rowsAffected = await connection.ExecuteAsync(
-                    deleteAnySql,
-                    new { ProductImageId = imageId, ProductId = productId },
-                    transaction);
-            }
+                const string deleteSql = """
+                    DELETE FROM dbo.ProductImages
+                    WHERE ProductImageId = @ProductImageId
+                      AND ProductId = @ProductId
+                      AND IsPrimary = 1;
 
-            transaction.Commit();
-            return rowsAffected > 0;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                    IF @@ROWCOUNT > 0
+                    BEGIN
+                        DECLARE @NextImageId BIGINT;
+
+                        SELECT TOP 1 @NextImageId = ProductImageId
+                        FROM dbo.ProductImages
+                        WHERE ProductId = @ProductId
+                        ORDER BY DisplayOrder ASC, ProductImageId ASC;
+
+                        IF @NextImageId IS NOT NULL
+                        BEGIN
+                            UPDATE dbo.ProductImages
+                            SET IsPrimary = 1
+                            WHERE ProductImageId = @NextImageId;
+                        END
+                    END
+                    """;
+
+                const string deleteAnySql = """
+                    DELETE FROM dbo.ProductImages
+                    WHERE ProductImageId = @ProductImageId
+                      AND ProductId = @ProductId;
+                    """;
+
+                int rowsAffected = await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        deleteSql,
+                        new { ProductImageId = imageId, ProductId = productId },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                if (rowsAffected == 0)
+                {
+                    rowsAffected = await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            deleteAnySql,
+                            new { ProductImageId = imageId, ProductId = productId },
+                            transaction: transaction,
+                            cancellationToken: ct));
+                }
+
+                return rowsAffected > 0;
+            },
+            cancellationToken);
     }
-
 }

@@ -1,8 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+﻿using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Common;
 using Ecommerce.Application_BAL_.DTOs.Payments;
 using Ecommerce.Core.Enums;
 
@@ -10,56 +9,66 @@ namespace Ecommerce.Application_BAL_.Interfaces;
 
 public interface IPaymentService
 {
-    Task<PaymentDto?> GetMyPaymentByIdAsync(long paymentId, long userId);
+    Task<PaymentDto?> GetMyPaymentByIdAsync(long paymentId, long userId, CancellationToken cancellationToken = default);
 
-    Task<IEnumerable<PaymentDto>> GetMyPaymentsByOrderIdAsync(long orderId, long userId);
+    Task<IEnumerable<PaymentDto>> GetMyPaymentsByOrderIdAsync(long orderId, long userId, CancellationToken cancellationToken = default);
 
-    Task<IEnumerable<PaymentDto>> GetAllAsync(string? status = null);
+    Task<IEnumerable<PaymentDto>> GetAllAsync(string? status = null, CancellationToken cancellationToken = default);
 
-    Task<InitiatePaymentResult> InitiatePaymentAsync(long orderId, long userId, CreatePaymentDto dto);
+    Task<PagedResult<PaymentDto>> GetPagedAsync(
+        string? status = null,
+        int pageNumber = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Customer-only: retries an online payment attempt for an eligible unpaid order after expiration or failure.
-    /// </summary>
-    Task<InitiatePaymentResult> RetryPaymentAsync(long orderId, long userId, CreatePaymentDto dto);
+    Task<InitiatePaymentResult> InitiatePaymentAsync(
+        long orderId,
+        long userId,
+        CreatePaymentDto dto,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Admin-only: records Cash on Delivery payment collection atomically with order payment status and audit log.
-    /// </summary>
+    Task<InitiatePaymentResult> RetryPaymentAsync(
+        long orderId,
+        long userId,
+        CreatePaymentDto dto,
+        CancellationToken cancellationToken = default);
+
     Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
         long orderId,
         long adminUserId,
-        CollectCodPaymentDto dto);
+        CollectCodPaymentDto dto,
+        CancellationToken cancellationToken = default);
 
     Task<bool> HandleVerifiedCallbackAsync(
         long paymentId,
         string newStatus,
-        string? transactionReference = null);
+        string? transactionReference = null,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Verifies provider signature and processes an inbound webhook notification.
-    /// </summary>
-    Task<bool> ProcessWebhookAsync(string payload, string signature);
+    Task<bool> ProcessWebhookAsync(
+        string payload,
+        string signature,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Admin-only: manually updates a payment status and records an audit log entry atomically.
-    /// AdminUserId must come from the authenticated JWT claim, not from the request body.
-    /// </summary>
+    Task<bool> ProcessWebhookAsync(
+        string payload,
+        string signature,
+        string? timestampHeader,
+        CancellationToken cancellationToken = default);
+
     Task<PaymentStatusUpdateResult> AdminUpdateStatusAsync(
         long paymentId,
         long adminUserId,
-        AdminUpdatePaymentStatusDto dto);
+        AdminUpdatePaymentStatusDto dto,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Admin-only: initiates a full refund via the provider, updates status to Refunded, and writes an audit log.
-    /// </summary>
     Task<PaymentStatusUpdateResult> RefundAsync(
         long paymentId,
         long adminUserId,
-        string reason);
+        string reason,
+        CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Admin-only: retrieves the audit history for a specific payment.
-    /// </summary>
-    Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(long paymentId);
+    Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(
+        long paymentId,
+        CancellationToken cancellationToken = default);
 }

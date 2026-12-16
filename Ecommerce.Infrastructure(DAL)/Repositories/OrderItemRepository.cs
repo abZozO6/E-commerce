@@ -1,4 +1,9 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
@@ -14,51 +19,45 @@ public class OrderItemRepository : IOrderItemRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<OrderItem?> GetByIdAsync(long orderItemId)
+    public async Task<OrderItem?> GetByIdAsync(long orderItemId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
-        SELECT OrderItemId, OrderId, ProductId, ProductName,
-               SKU, UnitPrice, Quantity, LineTotal
-        FROM dbo.OrderItems
-        WHERE OrderItemId = @OrderItemId;
-        """;
+            SELECT OrderItemId, OrderId, ProductId, ProductName,
+                   SKU, UnitPrice, Quantity, LineTotal
+            FROM dbo.OrderItems
+            WHERE OrderItemId = @OrderItemId;
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<OrderItem>(
-            sql,
-            new { OrderItemId = orderItemId });
+            new CommandDefinition(sql, new { OrderItemId = orderItemId }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves all items belonging to a specific order.
-    /// Returns an empty collection if the order has no items.
-    /// </summary>
-    public async Task<IEnumerable<OrderItem>> GetByOrderIdAsync(long orderId)
+    public async Task<IEnumerable<OrderItem>> GetByOrderIdAsync(long orderId, CancellationToken cancellationToken = default)
     {
-
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT OrderItemId, OrderId, ProductId, ProductName,
-            SKU, UnitPrice, Quantity, LineTotal
+                   SKU, UnitPrice, Quantity, LineTotal
             FROM dbo.OrderItems
             WHERE OrderId = @OrderId
             ORDER BY OrderItemId ASC;
             """;
 
         return await connection.QueryAsync<OrderItem>(
-            sql,
-            new { OrderId = orderId });
+            new CommandDefinition(sql, new { OrderId = orderId }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves all items belonging to a batch of orders cleanly without N+1 queries.
-    /// </summary>
-    public async Task<IEnumerable<OrderItem>> GetByOrderIdsAsync(IEnumerable<long> orderIds)
+    public async Task<IEnumerable<OrderItem>> GetByOrderIdsAsync(
+        IEnumerable<long> orderIds,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(orderIds);
 
@@ -70,6 +69,7 @@ public class OrderItemRepository : IOrderItemRepository
             throw new ArgumentOutOfRangeException(nameof(orderIds), "All order IDs must be greater than zero.");
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT OrderItemId, OrderId, ProductId, ProductName,
@@ -81,59 +81,57 @@ public class OrderItemRepository : IOrderItemRepository
 
         if (distinctIds.Count <= 1000)
         {
-            return await connection.QueryAsync<OrderItem>(sql, new { OrderIds = distinctIds });
+            return await connection.QueryAsync<OrderItem>(
+                new CommandDefinition(sql, new { OrderIds = distinctIds }, cancellationToken: cancellationToken));
         }
 
         var items = new List<OrderItem>();
         foreach (var chunk in distinctIds.Chunk(1000))
         {
-            var chunkItems = await connection.QueryAsync<OrderItem>(sql, new { OrderIds = chunk });
+            var chunkItems = await connection.QueryAsync<OrderItem>(
+                new CommandDefinition(sql, new { OrderIds = chunk }, cancellationToken: cancellationToken));
             items.AddRange(chunkItems);
         }
 
         return items;
     }
 
-    /// <summary>
-    /// Creates an order item, calculates its line total, and returns its generated ID.
-    /// </summary>
-    public async Task<long> CreateAsync(OrderItem item)
+    public async Task<long> CreateAsync(OrderItem item, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(item);
 
         if (item.Quantity <= 0)
-            throw new ArgumentOutOfRangeException(
-                nameof(item.Quantity), "Quantity must be greater than zero.");
+            throw new ArgumentOutOfRangeException(nameof(item.Quantity), "Quantity must be greater than zero.");
 
         if (item.UnitPrice < 0)
-            throw new ArgumentOutOfRangeException(
-                nameof(item.UnitPrice), "Unit price cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(item.UnitPrice), "Unit price cannot be negative.");
 
         item.LineTotal = item.UnitPrice * item.Quantity;
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
-        INSERT INTO dbo.OrderItems (
-            OrderId, ProductId, ProductName, SKU,
-            UnitPrice, Quantity, LineTotal
-        )
-        VALUES (
-            @OrderId, @ProductId, @ProductName, @SKU,
-            @UnitPrice, @Quantity, @LineTotal
-        );
+            INSERT INTO dbo.OrderItems (
+                OrderId, ProductId, ProductName, SKU,
+                UnitPrice, Quantity, LineTotal
+            )
+            VALUES (
+                @OrderId, @ProductId, @ProductName, @SKU,
+                @UnitPrice, @Quantity, @LineTotal
+            );
 
-        SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
-        """;
+            SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+            """;
 
-        return await connection.ExecuteScalarAsync<long>(sql, item);
+        return await connection.ExecuteScalarAsync<long>(
+            new CommandDefinition(sql, item, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Checks whether a user has purchased and received a specific product.
-    /// Returns true only if a matching order has Delivered status.
-    /// </summary>
-    public async Task<bool> HasUserPurchasedProductAsync(long userId,long productId)
+    public async Task<bool> HasUserPurchasedProductAsync(
+        long userId,
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new ArgumentOutOfRangeException(nameof(userId));
@@ -141,8 +139,8 @@ public class OrderItemRepository : IOrderItemRepository
         if (productId <= 0)
             throw new ArgumentOutOfRangeException(nameof(productId));
 
-
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CAST(
@@ -152,14 +150,19 @@ public class OrderItemRepository : IOrderItemRepository
                     INNER JOIN dbo.Orders o ON oi.OrderId = o.OrderId
                     WHERE o.UserId = @UserId
                       AND oi.ProductId = @ProductId
-                      AND o.Status = 'Delivered'
+                      AND (
+                            o.Status = 'Delivered'
+                            OR (
+                                o.PaymentStatus = 'Paid'
+                                AND o.Status NOT IN ('Cancelled', 'Returned')
+                            )
+                          )
                 )
                 THEN 1 ELSE 0 END
             AS BIT);
             """;
 
         return await connection.ExecuteScalarAsync<bool>(
-            sql,
-            new { UserId = userId, ProductId = productId });
+            new CommandDefinition(sql, new { UserId = userId, ProductId = productId }, cancellationToken: cancellationToken));
     }
 }

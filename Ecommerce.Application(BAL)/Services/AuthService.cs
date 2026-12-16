@@ -1,4 +1,6 @@
-﻿
+﻿using System;
+using System.Threading;
+using System.Threading.Tasks;
 using BCrypt.Net;
 using Ecommerce.Application_BAL_.DTOs.Auth;
 using Ecommerce.Application_BAL_.Helpers;
@@ -16,6 +18,8 @@ public class AuthService : IAuthService
 
     private const int MaxFailedLoginAttempts = 5;
     private const int LockoutDurationMinutes = 15;
+    private static readonly string DummyBcryptHash =
+        BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"), 12);
 
     public AuthService(
         IUserRepository userRepository,
@@ -25,7 +29,9 @@ public class AuthService : IAuthService
         _jwtTokenGenerator = jwtTokenGenerator;
     }
 
-    public async Task<AuthResponseDto> RegisterAsync(RegisterDto dto)
+    public async Task<AuthResponseDto> RegisterAsync(
+        RegisterDto dto,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dto);
 
@@ -35,10 +41,9 @@ public class AuthService : IAuthService
 
         UserInputValidator.ValidatePassword(password);
 
-        if (await _userRepository.EmailExistsAsync(email))
+        if (await _userRepository.EmailExistsAsync(email, cancellationToken: cancellationToken))
         {
-            throw new ConflictException(
-                "An account with this email already exists.");
+            throw new ConflictException("An account with this email already exists.");
         }
 
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(password, 12);
@@ -55,85 +60,73 @@ public class AuthService : IAuthService
             CreatedAt = DateTime.UtcNow
         };
 
-        var userId = await _userRepository.CreateAsync(user);
+        var userId = await _userRepository.CreateAsync(user, cancellationToken);
 
         user.UserId = userId;
 
         return CreateAuthResponse(user);
     }
 
-    public async Task<AuthResponseDto> LoginAsync(LoginDto dto)
+    public async Task<AuthResponseDto> LoginAsync(
+        LoginDto dto,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dto);
 
         var email = UserInputValidator.NormalizeEmail(dto.Email);
 
-        if (string.IsNullOrWhiteSpace(email) ||
-            string.IsNullOrWhiteSpace(dto.Password))
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(dto.Password))
         {
-            throw new ArgumentException(
-                "Email and password are required.");
+            throw new ArgumentException("Email and password are required.");
         }
 
-        var user = await _userRepository.GetByEmailAsync(email);
+        var user = await _userRepository.GetByEmailAsync(email, cancellationToken);
 
-        if (user is null ||
-            user.IsDeleted ||
-            !user.IsActive)
+        if (user is null || user.IsDeleted || !user.IsActive)
         {
-            throw new UnauthorizedException(
-                "Invalid email or password.");
+            BCrypt.Net.BCrypt.Verify(dto.Password, DummyBcryptHash);
+            throw new UnauthorizedException("Invalid email or password.");
         }
 
-        // Check whether the account is currently locked (normalize DateTimeKind defensively).
         var lockoutEndUtc = user.LockoutEnd.HasValue
             ? (user.LockoutEnd.Value.Kind == DateTimeKind.Local
                 ? user.LockoutEnd.Value.ToUniversalTime()
                 : DateTime.SpecifyKind(user.LockoutEnd.Value, DateTimeKind.Utc))
             : (DateTime?)null;
 
-        if (lockoutEndUtc.HasValue &&
-            lockoutEndUtc.Value > DateTime.UtcNow)
+        if (lockoutEndUtc.HasValue && lockoutEndUtc.Value > DateTime.UtcNow)
         {
-            throw new UnauthorizedException(
-                "Invalid email or password.");
+            BCrypt.Net.BCrypt.Verify(dto.Password, DummyBcryptHash);
+            throw new UnauthorizedException("Invalid email or password.");
         }
 
         bool passwordIsValid;
 
         try
         {
-            passwordIsValid = BCrypt.Net.BCrypt.Verify(
-                dto.Password,
-                user.PasswordHash);
+            passwordIsValid = BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash);
         }
         catch (SaltParseException)
         {
             passwordIsValid = false;
         }
 
-        // Record failed login attempt.
         if (!passwordIsValid)
         {
             await _userRepository.RecordFailedLoginAttemptAsync(
                 user.UserId,
                 MaxFailedLoginAttempts,
-                LockoutDurationMinutes);
+                LockoutDurationMinutes,
+                cancellationToken);
 
-            throw new UnauthorizedException(
-                "Invalid email or password.");
+            throw new UnauthorizedException("Invalid email or password.");
         }
 
-        // Reset failed attempts after successful password verification.
-        // If another request locked the account concurrently,
-        // this operation returns false and no token is issued.
-        var attemptsReset = await _userRepository.ResetLoginAttemptsAsync(
-            user.UserId);
+        var attemptsReset = await _userRepository.ResetLoginAttemptsAsync(user.UserId, cancellationToken);
 
         if (!attemptsReset)
         {
-            throw new UnauthorizedException(
-                "Invalid email or password.");
+            throw new UnauthorizedException("Invalid email or password.");
         }
 
         return CreateAuthResponse(user);
@@ -141,9 +134,7 @@ public class AuthService : IAuthService
 
     private AuthResponseDto CreateAuthResponse(User user)
     {
-        var token = _jwtTokenGenerator.GenerateToken(
-            user,
-            out var expiresAt);
+        var token = _jwtTokenGenerator.GenerateToken(user, out var expiresAt);
 
         return new AuthResponseDto
         {

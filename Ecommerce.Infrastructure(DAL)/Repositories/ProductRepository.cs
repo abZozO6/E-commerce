@@ -1,11 +1,15 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
 using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
 using Microsoft.Data.SqlClient;
-using System.Data;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
 
@@ -59,24 +63,52 @@ public class ProductRepository : IProductRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<Product?> GetByIdAsync(long productId)
+    public async Task<Product?> GetByIdAsync(long productId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT ProductId, CategoryId, BrandId, Name, Slug, SKU, Description,
                    Price, StockQuantity, WarrantyMonths, IsActive, CreatedAt, RowVersion
             FROM dbo.Products
-            WHERE ProductId = @ProductId";
+            WHERE ProductId = @ProductId;
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<Product>(
-            sql,
-            new { ProductId = productId });
+            new CommandDefinition(sql, new { ProductId = productId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Product?> GetPublicByIdAsync(long productId)
+    public async Task<IReadOnlyDictionary<long, Product>> GetByIdsAsync(
+        IEnumerable<long> productIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(productIds);
+
+        var distinctIds = productIds.Where(id => id > 0).Distinct().ToList();
+        if (distinctIds.Count == 0)
+            return new Dictionary<long, Product>();
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        const string sql = """
+            SELECT ProductId, CategoryId, BrandId, Name, Slug, SKU, Description,
+                   Price, StockQuantity, WarrantyMonths, IsActive, CreatedAt, RowVersion
+            FROM dbo.Products
+            WHERE ProductId IN @ProductIds;
+            """;
+
+        var products = await connection.QueryAsync<Product>(
+            new CommandDefinition(sql, new { ProductIds = distinctIds }, cancellationToken: cancellationToken));
+
+        return products.ToDictionary(p => p.ProductId);
+    }
+
+    public async Task<Product?> GetPublicByIdAsync(long productId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = $"""
             SELECT p.ProductId, p.CategoryId, p.BrandId, p.Name, p.Slug, p.SKU, p.Description,
@@ -87,13 +119,13 @@ public class ProductRepository : IProductRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Product>(
-            sql,
-            new { ProductId = productId });
+            new CommandDefinition(sql, new { ProductId = productId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Product?> GetBySlugAsync(string slug)
+    public async Task<Product?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = $"""
             SELECT p.ProductId, p.CategoryId, p.BrandId, p.Name, p.Slug, p.SKU, p.Description,
@@ -104,41 +136,74 @@ public class ProductRepository : IProductRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Product>(
-            sql,
-            new { Slug = slug });
+            new CommandDefinition(sql, new { Slug = slug }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves all products, ordered from newest to oldest.
-    /// </summary>
-    public async Task<IEnumerable<Product>> GetAllAsync()
+    public async Task<IEnumerable<Product>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT ProductId, CategoryId, BrandId, Name, Slug, SKU, Description,
                    Price, StockQuantity, WarrantyMonths, IsActive, CreatedAt, RowVersion
             FROM dbo.Products
-            ORDER BY CreatedAt DESC";
+            ORDER BY CreatedAt DESC;
+            """;
 
-        return await connection.QueryAsync<Product>(sql);
+        return await connection.QueryAsync<Product>(
+            new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves active products matching the supplied optional filters.
-    /// </summary>
+    public async Task<(IReadOnlyList<Product> Items, int TotalCount)> GetPagedAllAsync(
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
+
+        if (pageSize is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 100.");
+
+        long offset = (long)(pageNumber - 1) * pageSize;
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        const string sql = """
+            SELECT COUNT(*)
+            FROM dbo.Products;
+
+            SELECT ProductId, CategoryId, BrandId, Name, Slug, SKU, Description,
+                   Price, StockQuantity, WarrantyMonths, IsActive, CreatedAt, RowVersion
+            FROM dbo.Products
+            ORDER BY CreatedAt DESC, ProductId DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(sql, new { Offset = offset, PageSize = pageSize }, cancellationToken: cancellationToken));
+
+        int totalCount = await grid.ReadSingleAsync<int>();
+        var items = (await grid.ReadAsync<Product>()).ToList();
+        return (items, totalCount);
+    }
+
     public async Task<IEnumerable<Product>> GetActiveFilteredAsync(
         long? categoryId = null,
         long? brandId = null,
         string? searchTerm = null,
         decimal? minPrice = null,
-        decimal? maxPrice = null)
+        decimal? maxPrice = null,
+        CancellationToken cancellationToken = default)
     {
         ValidatePriceRange(minPrice, maxPrice);
 
         string? normalizedSearch = NormalizeSearchTerm(searchTerm);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = $"""
             SELECT p.ProductId, p.CategoryId, p.BrandId, p.Name, p.Slug, p.SKU, p.Description,
@@ -157,21 +222,21 @@ public class ProductRepository : IProductRepository
             ORDER BY p.CreatedAt DESC, p.ProductId DESC;
             """;
 
-        return await connection.QueryAsync<Product>(sql, new
-        {
-            CategoryId = categoryId,
-            BrandId = brandId,
-            SearchTerm = normalizedSearch,
-            SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
-            MinPrice = minPrice,
-            MaxPrice = maxPrice
-        });
+        return await connection.QueryAsync<Product>(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    CategoryId = categoryId,
+                    BrandId = brandId,
+                    SearchTerm = normalizedSearch,
+                    SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice
+                },
+                cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves a paginated, filtered, and sorted public product catalog along with total count
-    /// using identical filter predicates in a single database round-trip.
-    /// </summary>
     public async Task<(IReadOnlyList<ProductCatalogItem> Items, int TotalCount)> GetCatalogAsync(
         long? categoryId = null,
         long? brandId = null,
@@ -181,7 +246,8 @@ public class ProductRepository : IProductRepository
         bool? inStock = null,
         ProductSortOption sortBy = ProductSortOption.Newest,
         int pageNumber = 1,
-        int pageSize = 12)
+        int pageSize = 12,
+        CancellationToken cancellationToken = default)
     {
         if (pageNumber < 1)
             throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
@@ -196,6 +262,7 @@ public class ProductRepository : IProductRepository
         long offset = (long)(pageNumber - 1) * pageSize;
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         string sql = $"""
             SELECT COUNT(*)
@@ -236,18 +303,22 @@ public class ProductRepository : IProductRepository
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
             """;
 
-        using var grid = await connection.QueryMultipleAsync(sql, new
-        {
-            CategoryId = categoryId,
-            BrandId = brandId,
-            SearchTerm = normalizedSearch,
-            SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
-            MinPrice = minPrice,
-            MaxPrice = maxPrice,
-            InStock = inStock,
-            Offset = offset,
-            PageSize = pageSize
-        });
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    CategoryId = categoryId,
+                    BrandId = brandId,
+                    SearchTerm = normalizedSearch,
+                    SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice,
+                    InStock = inStock,
+                    Offset = offset,
+                    PageSize = pageSize
+                },
+                cancellationToken: cancellationToken));
 
         int totalCount = await grid.ReadSingleAsync<int>();
         var items = (await grid.ReadAsync<ProductCatalogItem>()).AsList();
@@ -255,159 +326,139 @@ public class ProductRepository : IProductRepository
         return (items, totalCount);
     }
 
-    /// <summary>
-    /// Checks whether another product already uses the supplied slug.
-    /// </summary>
-    public async Task<bool> ExistsBySlugAsync(string slug,long? excludeProductId = null)
+    public async Task<bool> ExistsBySlugAsync(
+        string slug,
+        long? excludeProductId = null,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT CASE WHEN EXISTS (
                 SELECT 1
                 FROM dbo.Products
                 WHERE Slug = @Slug
                   AND (@ExcludeId IS NULL OR ProductId <> @ExcludeId)
-            ) THEN 1 ELSE 0 END";
+            ) THEN 1 ELSE 0 END;
+            """;
 
-        return await connection.ExecuteScalarAsync<bool>(sql, new
-        {
-            Slug = slug.Trim(),
-            ExcludeId = excludeProductId
-        });
+        return await connection.ExecuteScalarAsync<bool>(
+            new CommandDefinition(
+                sql,
+                new { Slug = slug.Trim(), ExcludeId = excludeProductId },
+                cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Creates a product, generates its SKU, and records its initial stock.
-    /// Both database operations are committed atomically.
-    /// </summary>
-    public async Task<long> CreateAsync(Product product)
+    public async Task<long> CreateAsync(Product product, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(product);
 
         if (product.StockQuantity < 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(product.StockQuantity),
-                "Stock quantity cannot be negative.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(product.StockQuantity), "Stock quantity cannot be negative.");
 
         using var connection = _connectionFactory.CreateConnection();
 
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
-
-        using var transaction = await connection.BeginTransactionAsync();
-
         try
         {
-            // Generate a unique SKU using SQL Server Sequence.
-            const string getNextSkuSql = @"
-                SELECT NEXT VALUE FOR dbo.ProductSkuSequence;";
-
-            long skuNumber = await connection.ExecuteScalarAsync<long>(
-                getNextSkuSql,
-                transaction: transaction);
-
-            product.SKU = $"PRD-{skuNumber:D6}";
-
-            const string insertProductSql = @"
-                INSERT INTO dbo.Products (
-                    CategoryId,
-                    BrandId,
-                    Name,
-                    Slug,
-                    SKU,
-                    Description,
-                    Price,
-                    StockQuantity,
-                    WarrantyMonths,
-                    IsActive
-                )
-                VALUES (
-                    @CategoryId,
-                    @BrandId,
-                    @Name,
-                    @Slug,
-                    @SKU,
-                    @Description,
-                    @Price,
-                    @StockQuantity,
-                    @WarrantyMonths,
-                    @IsActive
-                );
-
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
-
-            long productId = await connection.ExecuteScalarAsync<long>(
-                insertProductSql,
-                product,
-                transaction);
-
-            // Record the initial stock in the inventory history.
-            if (product.StockQuantity > 0)
-            {
-                const string insertInventorySql = @"
-                    INSERT INTO dbo.InventoryTransactions (
-                        ProductId,
-                        QuantityChange,
-                        TransactionType,
-                        ReferenceOrderId,
-                        Notes
-                    )
-                    VALUES (
-                        @ProductId,
-                        @QuantityChange,
-                        'Restock',
-                        NULL,
-                        @Notes
-                    );";
-
-                await connection.ExecuteAsync(insertInventorySql, new
+            return await DbTransactionHelper.ExecuteAsync(
+                connection,
+                async (conn, transaction, ct) =>
                 {
-                    ProductId = productId,
-                    QuantityChange = product.StockQuantity,
-                    Notes = "Opening stock when creating the product"
-                }, transaction);
-            }
+                    const string getNextSkuSql = """
+                        SELECT NEXT VALUE FOR dbo.ProductSkuSequence;
+                        """;
 
-            transaction.Commit();
+                    long skuNumber = await conn.ExecuteScalarAsync<long>(
+                        new CommandDefinition(getNextSkuSql, transaction: transaction, cancellationToken: ct));
 
-            return productId;
+                    product.SKU = $"PRD-{skuNumber:D6}";
+
+                    const string insertProductSql = """
+                        INSERT INTO dbo.Products (
+                            CategoryId,
+                            BrandId,
+                            Name,
+                            Slug,
+                            SKU,
+                            Description,
+                            Price,
+                            StockQuantity,
+                            WarrantyMonths,
+                            IsActive
+                        )
+                        VALUES (
+                            @CategoryId,
+                            @BrandId,
+                            @Name,
+                            @Slug,
+                            @SKU,
+                            @Description,
+                            @Price,
+                            @StockQuantity,
+                            @WarrantyMonths,
+                            @IsActive
+                        );
+
+                        SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+                        """;
+
+                    long productId = await conn.ExecuteScalarAsync<long>(
+                        new CommandDefinition(insertProductSql, product, transaction: transaction, cancellationToken: ct));
+
+                    if (product.StockQuantity > 0)
+                    {
+                        const string insertInventorySql = """
+                            INSERT INTO dbo.InventoryTransactions (
+                                ProductId,
+                                QuantityChange,
+                                TransactionType,
+                                ReferenceOrderId,
+                                Notes
+                            )
+                            VALUES (
+                                @ProductId,
+                                @QuantityChange,
+                                'Restock',
+                                NULL,
+                                @Notes
+                            );
+                            """;
+
+                        await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                insertInventorySql,
+                                new
+                                {
+                                    ProductId = productId,
+                                    QuantityChange = product.StockQuantity,
+                                    Notes = "Opening stock when creating the product"
+                                },
+                                transaction: transaction,
+                                cancellationToken: ct));
+                    }
+
+                    return productId;
+                },
+                cancellationToken);
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
-            transaction.Rollback();
             throw new ConflictException("A product with the same slug or SKU already exists.");
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
         }
     }
 
-    /// <summary>
-    /// Updates product details only when the supplied RowVersion matches
-    /// the current database version.
-    /// SKU is immutable and is not updated.
-    /// </summary>
-    public async Task<bool> UpdateWithRowVersionAsync(Product product)
+    public async Task<bool> UpdateWithRowVersionAsync(Product product, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(product);
 
         if (product.RowVersion is null || product.RowVersion.Length != 8)
-        {
-            throw new ArgumentException(
-                "A valid RowVersion is required.",
-                nameof(product));
-        }
+            throw new ArgumentException("A valid RowVersion is required.", nameof(product));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             UPDATE dbo.Products
             SET CategoryId = @CategoryId,
                 BrandId = @BrandId,
@@ -418,170 +469,146 @@ public class ProductRepository : IProductRepository
                 WarrantyMonths = @WarrantyMonths,
                 IsActive = @IsActive
             WHERE ProductId = @ProductId
-              AND RowVersion = @RowVersion";
+              AND RowVersion = @RowVersion;
+            """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, product);
+        try
+        {
+            int rowsAffected = await connection.ExecuteAsync(
+                new CommandDefinition(sql, product, cancellationToken: cancellationToken));
 
-        return rowsAffected > 0;
+            return rowsAffected > 0;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A product with the same slug or SKU already exists.");
+        }
     }
 
-    /// <summary>
-    /// Adjusts product stock and records the corresponding inventory
-    /// transaction atomically.
-    /// </summary>
     public async Task<bool> AdjustStockWithTransactionAsync(
         long productId,
         int quantityChange,
         string transactionType,
         string? notes,
-        byte[] rowVersion)
+        byte[] rowVersion,
+        CancellationToken cancellationToken = default)
     {
         if (quantityChange == 0)
-        {
-            throw new ArgumentException(
-                "Quantity change cannot be zero.",
-                nameof(quantityChange));
-        }
+            throw new ArgumentException("Quantity change cannot be zero.", nameof(quantityChange));
 
         if (rowVersion is null || rowVersion.Length != 8)
-        {
-            throw new ArgumentException(
-                "A valid RowVersion is required.",
-                nameof(rowVersion));
-        }
+            throw new ArgumentException("A valid RowVersion is required.", nameof(rowVersion));
 
         if (!AllowedTransactionTypes.Contains(transactionType))
-        {
-            throw new ArgumentException(
-                "Invalid inventory transaction type.",
-                nameof(transactionType));
-        }
+            throw new ArgumentException("Invalid inventory transaction type.", nameof(transactionType));
 
         if (transactionType == "Restock" && quantityChange < 0)
-        {
-            throw new ArgumentException(
-                "Restock transactions must increase stock.",
-                nameof(quantityChange));
-        }
+            throw new ArgumentException("Restock transactions must increase stock.", nameof(quantityChange));
 
         if (transactionType == "Sale" && quantityChange > 0)
-        {
-            throw new ArgumentException(
-                "Sale transactions must decrease stock.",
-                nameof(quantityChange));
-        }
+            throw new ArgumentException("Sale transactions must decrease stock.", nameof(quantityChange));
 
         if (transactionType == "Return" && quantityChange < 0)
-        {
-            throw new ArgumentException(
-                "Return transactions must increase stock.",
-                nameof(quantityChange));
-        }
+            throw new ArgumentException("Return transactions must increase stock.", nameof(quantityChange));
 
         notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
 
         if (notes?.Length > 500)
-        {
-            throw new ArgumentException(
-                "Notes cannot exceed 500 characters.",
-                nameof(notes));
-        }
+            throw new ArgumentException("Notes cannot exceed 500 characters.", nameof(notes));
 
         using var connection = _connectionFactory.CreateConnection();
-
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
-
-        using var transaction = await connection.BeginTransactionAsync();
 
         try
         {
-            const string updateStockSql = @"
-                UPDATE dbo.Products
-                SET StockQuantity = StockQuantity + @QuantityChange
-                WHERE ProductId = @ProductId
-                  AND RowVersion = @RowVersion
-                  AND (StockQuantity + @QuantityChange) >= 0;";
-
-            int updatedRows = await connection.ExecuteAsync(
-                updateStockSql,
-                new
+            return await DbTransactionHelper.ExecuteAsync(
+                connection,
+                async (conn, transaction, ct) =>
                 {
-                    ProductId = productId,
-                    QuantityChange = quantityChange,
-                    RowVersion = rowVersion
+                    const string updateStockSql = """
+                        UPDATE dbo.Products
+                        SET StockQuantity = StockQuantity + @QuantityChange
+                        WHERE ProductId = @ProductId
+                          AND RowVersion = @RowVersion
+                          AND (StockQuantity + @QuantityChange) >= 0;
+                        """;
+
+                    int updatedRows = await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            updateStockSql,
+                            new
+                            {
+                                ProductId = productId,
+                                QuantityChange = quantityChange,
+                                RowVersion = rowVersion
+                            },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    if (updatedRows == 0)
+                        return false;
+
+                    const string insertInventoryTxSql = """
+                        INSERT INTO dbo.InventoryTransactions (
+                            ProductId,
+                            QuantityChange,
+                            TransactionType,
+                            ReferenceOrderId,
+                            Notes
+                        )
+                        VALUES (
+                            @ProductId,
+                            @QuantityChange,
+                            @TransactionType,
+                            NULL,
+                            @Notes
+                        );
+                        """;
+
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            insertInventoryTxSql,
+                            new
+                            {
+                                ProductId = productId,
+                                QuantityChange = quantityChange,
+                                TransactionType = transactionType,
+                                Notes = notes
+                            },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    return true;
                 },
-                transaction);
-
-            if (updatedRows == 0)
-            {
-                transaction.Rollback();
-                return false;
-            }
-
-            const string insertInventoryTxSql = @"
-                INSERT INTO dbo.InventoryTransactions (
-                    ProductId,
-                    QuantityChange,
-                    TransactionType,
-                    ReferenceOrderId,
-                    Notes
-                )
-                VALUES (
-                    @ProductId,
-                    @QuantityChange,
-                    @TransactionType,
-                    NULL,
-                    @Notes
-                );";
-
-            await connection.ExecuteAsync(insertInventoryTxSql, new
-            {
-                ProductId = productId,
-                QuantityChange = quantityChange,
-                TransactionType = transactionType,
-                Notes = notes
-            }, transaction);
-
-            transaction.Commit();
-
-            return true;
+                cancellationToken);
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
-            transaction.Rollback();
             throw new ConflictException("A product with the same slug or SKU already exists.");
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
         }
     }
 
-    /// <summary>
-    /// Activates or deactivates a product.
-    /// </summary>
-    public async Task<bool> SetActiveStatusAsync(long productId,bool isActive)
+    public async Task<bool> SetActiveStatusAsync(
+        long productId,
+        bool isActive,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             UPDATE dbo.Products
             SET IsActive = @IsActive
-            WHERE ProductId = @ProductId";
+            WHERE ProductId = @ProductId;
+            """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, new
-        {
-            ProductId = productId,
-            IsActive = isActive
-        });
+        int rowsAffected = await connection.ExecuteAsync(
+            new CommandDefinition(
+                sql,
+                new { ProductId = productId, IsActive = isActive },
+                cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
-
 
     private const string ProductDetailsSelectFrom = $"""
         SELECT
@@ -624,52 +651,51 @@ public class ProductRepository : IProductRepository
         ) rev
         """;
 
-    public async Task<ProductDetails?> GetDetailsByIdAsync(long productId, bool includeInactive = false)
+    public async Task<ProductDetails?> GetDetailsByIdAsync(
+        long productId,
+        bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = $"""
-        {ProductDetailsSelectFrom}
-        WHERE p.ProductId = @ProductId
-          AND (@IncludeInactive = 1 OR ({PublicVisibilityCondition}));
-        """;
+            {ProductDetailsSelectFrom}
+            WHERE p.ProductId = @ProductId
+              AND (@IncludeInactive = 1 OR ({PublicVisibilityCondition}));
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<ProductDetails>(
-            sql,
-            new { ProductId = productId, IncludeInactive = includeInactive });
+            new CommandDefinition(
+                sql,
+                new { ProductId = productId, IncludeInactive = includeInactive },
+                cancellationToken: cancellationToken));
     }
 
-    public async Task<ProductDetails?> GetPublicDetailsBySlugAsync(string slug)
+    public async Task<ProductDetails?> GetPublicDetailsBySlugAsync(
+        string slug,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = $"""
-        {ProductDetailsSelectFrom}
-        WHERE p.Slug = @Slug
-          AND {PublicVisibilityCondition};
-        """;
+            {ProductDetailsSelectFrom}
+            WHERE p.Slug = @Slug
+              AND {PublicVisibilityCondition};
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<ProductDetails>(
-            sql,
-            new { Slug = slug });
+            new CommandDefinition(sql, new { Slug = slug }, cancellationToken: cancellationToken));
     }
 
     private static void ValidatePriceRange(decimal? minPrice, decimal? maxPrice)
     {
         if (minPrice < 0 || maxPrice < 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(minPrice),
-                "Price filters cannot be negative.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(minPrice), "Price filters cannot be negative.");
 
-        if (minPrice.HasValue &&
-            maxPrice.HasValue &&
-            minPrice > maxPrice)
-        {
-            throw new ArgumentException(
-                "Minimum price cannot exceed maximum price.");
-        }
+        if (minPrice.HasValue && maxPrice.HasValue && minPrice > maxPrice)
+            throw new ArgumentException("Minimum price cannot exceed maximum price.");
     }
 
     private static string? NormalizeSearchTerm(string? searchTerm) =>

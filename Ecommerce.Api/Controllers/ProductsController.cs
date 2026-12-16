@@ -34,7 +34,8 @@ public class ProductsController : ControllerBase
         [FromQuery] bool? inStock = null,
         [FromQuery] string? sortBy = null,
         [FromQuery] int pageNumber = ProductService.DefaultPageNumber,
-        [FromQuery] int pageSize = ProductService.DefaultPageSize)
+        [FromQuery] int pageSize = ProductService.DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
         var result = await _productService.GetCatalogAsync(
             categoryId,
@@ -45,20 +46,25 @@ public class ProductsController : ControllerBase
             inStock,
             sortBy,
             pageNumber,
-            pageSize);
+            pageSize,
+            cancellationToken);
 
         return Ok(result);
     }
 
     /// <summary>
-    /// Admin-only listing of all products including inactive items.
+    /// Admin-only paginated listing of all products including inactive items.
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("all")]
-    [ProducesResponseType(typeof(IEnumerable<ProductDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IEnumerable<ProductDto>>> GetAll()
+    [ProducesResponseType(typeof(PagedResult<ProductDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResult<ProductDto>>> GetAll(
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var products = await _productService.GetAllAsync();
+        var products = await _productService.GetAllPagedAsync(pageNumber, pageSize, cancellationToken);
         return Ok(products);
     }
 
@@ -69,9 +75,9 @@ public class ProductsController : ControllerBase
     [HttpGet("admin/{id:long}")]
     [ProducesResponseType(typeof(ProductDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ProductDto>> GetByIdForAdmin(long id)
+    public async Task<ActionResult<ProductDto>> GetByIdForAdmin(long id, CancellationToken cancellationToken = default)
     {
-        var product = await _productService.GetByIdForAdminAsync(id);
+        var product = await _productService.GetByIdForAdminAsync(id, cancellationToken);
 
         if (product is null)
             return NotFound();
@@ -87,9 +93,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PublicProductDetailsDto>> GetById(long id)
+    public async Task<ActionResult<PublicProductDetailsDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        var product = await _productService.GetByIdAsync(id);
+        var product = await _productService.GetByIdAsync(id, cancellationToken);
 
         if (product is null)
             return NotFound();
@@ -105,9 +111,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PublicProductDetailsDto>> GetBySlug(string slug)
+    public async Task<ActionResult<PublicProductDetailsDto>> GetBySlug(string slug, CancellationToken cancellationToken = default)
     {
-        var product = await _productService.GetBySlugAsync(slug);
+        var product = await _productService.GetBySlugAsync(slug, cancellationToken);
 
         if (product is null)
             return NotFound();
@@ -122,9 +128,9 @@ public class ProductsController : ControllerBase
     [HttpGet("admin/{id:long}/details")]
     [ProducesResponseType(typeof(ProductDetailsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ProductDetailsDto>> GetDetailsByIdForAdmin(long id)
+    public async Task<ActionResult<ProductDetailsDto>> GetDetailsByIdForAdmin(long id, CancellationToken cancellationToken = default)
     {
-        var details = await _productService.GetDetailsByIdForAdminAsync(id);
+        var details = await _productService.GetDetailsByIdForAdminAsync(id, cancellationToken);
 
         if (details is null)
             return NotFound();
@@ -140,9 +146,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(PublicProductDetailsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PublicProductDetailsDto>> GetDetailsById(long id)
+    public async Task<ActionResult<PublicProductDetailsDto>> GetDetailsById(long id, CancellationToken cancellationToken = default)
     {
-        var details = await _productService.GetDetailsByIdAsync(id);
+        var details = await _productService.GetDetailsByIdAsync(id, cancellationToken);
 
         if (details is null)
             return NotFound();
@@ -159,9 +165,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<ProductDto>> Create(CreateProductDto dto)
+    public async Task<ActionResult<ProductDto>> Create(CreateProductDto dto, CancellationToken cancellationToken = default)
     {
-        var product = await _productService.CreateAsync(dto);
+        var product = await _productService.CreateAsync(dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -178,9 +184,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Update(long id, UpdateProductDto dto)
+    public async Task<IActionResult> Update(long id, UpdateProductDto dto, CancellationToken cancellationToken = default)
     {
-        bool updated = await _productService.UpdateAsync(id, dto);
+        bool updated = await _productService.UpdateAsync(id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -198,9 +204,9 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> AdjustStock(long id, AdjustStockDto dto)
+    public async Task<IActionResult> AdjustStock(long id, AdjustStockDto dto, CancellationToken cancellationToken = default)
     {
-        bool updated = await _productService.AdjustStockAsync(id, dto);
+        bool updated = await _productService.AdjustStockAsync(id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -217,9 +223,12 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> SetActiveStatus(long id, [FromBody] bool isActive)
+    public async Task<IActionResult> SetActiveStatus(
+        long id,
+        [FromBody] bool isActive,
+        CancellationToken cancellationToken = default)
     {
-        bool updated = await _productService.SetActiveStatusAsync(id, isActive);
+        bool updated = await _productService.SetActiveStatusAsync(id, isActive, cancellationToken);
 
         if (!updated)
             return NotFound();

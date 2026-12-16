@@ -12,6 +12,7 @@ using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.API.Controllers;
+using Ecommerce.API.Extensions;
 using Ecommerce.API.Middleware;
 using Ecommerce.Application_BAL_;
 using Ecommerce.Application_BAL_.Helpers;
@@ -51,6 +52,8 @@ internal static class IsolatedAuditInfrastructure
 {
     public const string LocalDbMasterConnectionString =
         @"Server=(localdb)\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=15;";
+
+    public const string SimulatorWebhookSecret = "isolated-audit-webhook-secret-32chars!";
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -93,241 +96,17 @@ internal static class IsolatedAuditInfrastructure
             throw new InvalidOperationException($"Safety abort: unexpected database '{actualDb}'.");
         }
 
-        await conn.ExecuteAsync("""
-            CREATE SEQUENCE dbo.ProductSkuSequence AS BIGINT START WITH 1 INCREMENT BY 1;
-
-            CREATE TABLE dbo.Users (
-                UserId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                FullName NVARCHAR(150) NOT NULL,
-                Email NVARCHAR(256) NOT NULL,
-                PasswordHash NVARCHAR(500) NOT NULL,
-                Role NVARCHAR(20) NOT NULL DEFAULT ('Customer'),
-                IsActive BIT NOT NULL DEFAULT (1),
-                IsDeleted BIT NOT NULL DEFAULT (0),
-                DeletedAt DATETIME2(7) NULL,
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                FailedLoginAttempts INT NOT NULL DEFAULT (0),
-                LockoutEnd DATETIME2(7) NULL,
-                CONSTRAINT CK_Users_Role CHECK (Role IN ('Admin', 'Customer')),
-                CONSTRAINT CK_Users_DeletionState CHECK ((IsDeleted = 0 AND DeletedAt IS NULL) OR (IsDeleted = 1 AND DeletedAt IS NOT NULL))
-            );
-            CREATE UNIQUE INDEX UX_Users_Email_NotDeleted ON dbo.Users(Email) WHERE IsDeleted = 0;
-
-            CREATE TABLE dbo.Categories (
-                CategoryId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                Name NVARCHAR(100) NOT NULL,
-                Slug NVARCHAR(120) NOT NULL,
-                ParentCategoryId BIGINT NULL FOREIGN KEY REFERENCES dbo.Categories(CategoryId),
-                IsActive BIT NOT NULL DEFAULT (1),
-                IsDeleted BIT NOT NULL DEFAULT (0),
-                CONSTRAINT CK_Categories_NoSelfParent CHECK (ParentCategoryId IS NULL OR ParentCategoryId <> CategoryId)
-            );
-            CREATE UNIQUE INDEX UX_Categories_Slug_Active ON dbo.Categories(Slug) WHERE IsDeleted = 0;
-
-            CREATE TABLE dbo.Brands (
-                BrandId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                Name NVARCHAR(100) NOT NULL,
-                Slug NVARCHAR(120) NOT NULL,
-                LogoUrl NVARCHAR(1000) NULL,
-                IsActive BIT NOT NULL DEFAULT (1),
-                IsDeleted BIT NOT NULL DEFAULT (0)
-            );
-            CREATE UNIQUE INDEX UX_Brands_Name_Active ON dbo.Brands(Name) WHERE IsDeleted = 0;
-            CREATE UNIQUE INDEX UX_Brands_Slug_Active ON dbo.Brands(Slug) WHERE IsDeleted = 0;
-
-            CREATE TABLE dbo.Products (
-                ProductId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                BrandId BIGINT NULL FOREIGN KEY REFERENCES dbo.Brands(BrandId),
-                CategoryId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Categories(CategoryId),
-                Name NVARCHAR(200) NOT NULL,
-                Slug NVARCHAR(220) NOT NULL CONSTRAINT UQ_Products_Slug UNIQUE,
-                SKU NVARCHAR(64) NOT NULL CONSTRAINT UQ_Products_SKU UNIQUE,
-                Description NVARCHAR(MAX) NULL,
-                Price DECIMAL(18,2) NOT NULL,
-                StockQuantity INT NOT NULL DEFAULT (0),
-                WarrantyMonths INT NULL,
-                IsActive BIT NOT NULL DEFAULT (1),
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                RowVersion ROWVERSION NOT NULL,
-                CONSTRAINT CK_Products_Price CHECK (Price >= 0),
-                CONSTRAINT CK_Products_Stock CHECK (StockQuantity >= 0),
-                CONSTRAINT CK_Products_Warranty CHECK (WarrantyMonths IS NULL OR WarrantyMonths >= 0)
-            );
-
-            CREATE TABLE dbo.ProductImages (
-                ProductImageId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId) ON DELETE CASCADE,
-                ImageUrl NVARCHAR(1000) NOT NULL,
-                AltText NVARCHAR(200) NULL,
-                DisplayOrder INT NOT NULL DEFAULT (0),
-                IsPrimary BIT NOT NULL DEFAULT (0),
-                CONSTRAINT CK_ProductImages_DisplayOrder CHECK (DisplayOrder >= 0)
-            );
-            CREATE UNIQUE INDEX UX_ProductImages_OnePrimaryPerProduct ON dbo.ProductImages(ProductId) WHERE IsPrimary = 1;
-
-            CREATE TABLE dbo.ProductReviews (
-                ReviewId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId),
-                UserId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                Rating TINYINT NOT NULL,
-                Comment NVARCHAR(1000) NULL,
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                CONSTRAINT CK_ProductReviews_Rating CHECK (Rating BETWEEN 1 AND 5),
-                CONSTRAINT UQ_ProductReviews_User_Product UNIQUE (UserId, ProductId)
-            );
-
-            CREATE TABLE dbo.ProductSpecifications (
-                SpecificationId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId) ON DELETE CASCADE,
-                SpecName NVARCHAR(100) NOT NULL,
-                SpecValue NVARCHAR(500) NOT NULL,
-                DisplayOrder INT NOT NULL DEFAULT (0),
-                CONSTRAINT UQ_ProductSpecifications_Product_Spec UNIQUE (ProductId, SpecName)
-            );
-
-            CREATE TABLE dbo.Addresses (
-                AddressId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                UserId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                Label NVARCHAR(50) NULL,
-                City NVARCHAR(100) NOT NULL,
-                Street NVARCHAR(200) NOT NULL,
-                Phone NVARCHAR(30) NOT NULL,
-                BuildingDetails NVARCHAR(200) NULL,
-                IsDefault BIT NOT NULL DEFAULT (0)
-            );
-            CREATE UNIQUE INDEX UX_Addresses_Default ON dbo.Addresses(UserId) WHERE IsDefault = 1;
-
-            CREATE TABLE dbo.Carts (
-                CartId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                UserId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                UpdatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                CONSTRAINT UQ_Carts_UserId UNIQUE (UserId)
-            );
-
-            CREATE TABLE dbo.CartItems (
-                CartItemId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                CartId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Carts(CartId) ON DELETE CASCADE,
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId),
-                Quantity INT NOT NULL,
-                AddedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                CONSTRAINT CK_CartItems_Quantity CHECK (Quantity > 0),
-                CONSTRAINT UQ_CartItems_Cart_Product UNIQUE (CartId, ProductId)
-            );
-
-            CREATE TABLE dbo.Coupons (
-                CouponId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                Code NVARCHAR(50) NOT NULL CONSTRAINT UQ_Coupons_Code UNIQUE,
-                DiscountType NVARCHAR(20) NOT NULL,
-                DiscountValue DECIMAL(18,2) NOT NULL,
-                MinOrderAmount DECIMAL(18,2) NOT NULL DEFAULT (0),
-                MaxDiscountAmount DECIMAL(18,2) NULL,
-                StartsAt DATETIME2(7) NOT NULL,
-                ExpiresAt DATETIME2(7) NOT NULL,
-                UsageLimit INT NULL,
-                IsActive BIT NOT NULL DEFAULT (1),
-                CONSTRAINT CK_Coupons_Type CHECK (DiscountType IN ('Fixed', 'Percentage')),
-                CONSTRAINT CK_Coupons_MinOrder CHECK (MinOrderAmount >= 0),
-                CONSTRAINT CK_Coupons_MaxDiscount CHECK (MaxDiscountAmount IS NULL OR MaxDiscountAmount >= 0),
-                CONSTRAINT CK_Coupons_Usage CHECK (UsageLimit IS NULL OR UsageLimit > 0),
-                CONSTRAINT CK_Coupons_Dates CHECK (ExpiresAt > StartsAt),
-                CONSTRAINT CK_Coupons_Value CHECK (DiscountValue > 0 AND (DiscountType <> 'Percentage' OR DiscountValue <= 100))
-            );
-
-            CREATE TABLE dbo.Orders (
-                OrderId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                OrderNumber UNIQUEIDENTIFIER NOT NULL CONSTRAINT UQ_Orders_OrderNumber UNIQUE DEFAULT (NEWID()),
-                UserId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                CouponId BIGINT NULL FOREIGN KEY REFERENCES dbo.Coupons(CouponId),
-                Status NVARCHAR(30) NOT NULL DEFAULT ('Pending'),
-                PaymentStatus NVARCHAR(30) NOT NULL DEFAULT ('Pending'),
-                Subtotal DECIMAL(18,2) NOT NULL,
-                DiscountAmount DECIMAL(18,2) NOT NULL DEFAULT (0),
-                ShippingCost DECIMAL(18,2) NOT NULL DEFAULT (0),
-                TotalAmount DECIMAL(18,2) NOT NULL,
-                ShippingFullName NVARCHAR(150) NOT NULL,
-                ShippingPhone NVARCHAR(30) NOT NULL,
-                ShippingCity NVARCHAR(100) NOT NULL,
-                ShippingStreet NVARCHAR(200) NOT NULL,
-                ShippingBuildingDetails NVARCHAR(200) NULL,
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                PaymentMethod NVARCHAR(30) NOT NULL DEFAULT ('Card'),
-                CONSTRAINT CK_Orders_Status CHECK (Status IN ('Pending', 'Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled', 'Returned')),
-                CONSTRAINT CK_Orders_PaymentStatus CHECK (PaymentStatus IN ('Pending', 'Paid', 'Failed', 'Refunded', 'PartiallyRefunded')),
-                CONSTRAINT CK_Orders_PaymentMethod CHECK (PaymentMethod IN ('Card', 'Wallet', 'BankTransfer', 'CashOnDelivery')),
-                CONSTRAINT CK_Orders_Amounts CHECK (Subtotal >= 0 AND DiscountAmount >= 0 AND ShippingCost >= 0 AND TotalAmount >= 0 AND DiscountAmount <= Subtotal AND TotalAmount = (Subtotal - DiscountAmount) + ShippingCost)
-            );
-
-            CREATE TABLE dbo.OrderItems (
-                OrderItemId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                OrderId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Orders(OrderId),
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId),
-                ProductName NVARCHAR(200) NOT NULL,
-                SKU NVARCHAR(64) NOT NULL,
-                UnitPrice DECIMAL(18,2) NOT NULL,
-                Quantity INT NOT NULL,
-                LineTotal DECIMAL(18,2) NOT NULL,
-                CONSTRAINT CK_OrderItems_Values CHECK (UnitPrice >= 0 AND Quantity > 0 AND LineTotal = UnitPrice * Quantity)
-            );
-
-            CREATE TABLE dbo.OrderStatusAuditLogs (
-                AuditLogId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                OrderId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Orders(OrderId),
-                AdminUserId BIGINT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                CustomerUserId BIGINT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                OldStatus NVARCHAR(60) NOT NULL,
-                NewStatus NVARCHAR(60) NOT NULL,
-                Reason NVARCHAR(500) NOT NULL,
-                ChangedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                CONSTRAINT CK_OrderStatusAuditLogs_Actor CHECK (
-                    (AdminUserId IS NOT NULL AND CustomerUserId IS NULL) OR
-                    (AdminUserId IS NULL AND CustomerUserId IS NOT NULL))
-            );
-
-            CREATE TABLE dbo.Payments (
-                PaymentId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                OrderId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Orders(OrderId),
-                Provider NVARCHAR(50) NOT NULL,
-                ProviderReference NVARCHAR(200) NULL,
-                Amount DECIMAL(18,2) NOT NULL,
-                Status NVARCHAR(30) NOT NULL DEFAULT ('Pending'),
-                PaidAt DATETIME2(7) NULL,
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                ExpiresAt DATETIME2(7) NULL,
-                CONSTRAINT CK_Payments_Amount CHECK (Amount > 0),
-                CONSTRAINT CK_Payments_Status CHECK (Status IN ('Pending', 'Succeeded', 'Failed', 'Cancelled', 'Refunded'))
-            );
-            CREATE UNIQUE INDEX UX_Payments_OneActivePaymentPerOrder ON dbo.Payments(OrderId) WHERE Status = 'Pending';
-            CREATE UNIQUE INDEX UX_Payments_Provider_ProviderReference ON dbo.Payments(Provider, ProviderReference) WHERE ProviderReference IS NOT NULL;
-
-            CREATE TABLE dbo.PaymentStatusAuditLogs (
-                AuditLogId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                PaymentId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Payments(PaymentId),
-                AdminUserId BIGINT NULL FOREIGN KEY REFERENCES dbo.Users(UserId),
-                OldStatus NVARCHAR(30) NOT NULL,
-                NewStatus NVARCHAR(30) NOT NULL,
-                TransactionReference NVARCHAR(200) NULL,
-                Reason NVARCHAR(500) NOT NULL,
-                ChangedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME())
-            );
-
-            CREATE TABLE dbo.InventoryTransactions (
-                InventoryTransactionId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-                ProductId BIGINT NOT NULL FOREIGN KEY REFERENCES dbo.Products(ProductId),
-                QuantityChange INT NOT NULL,
-                TransactionType NVARCHAR(30) NOT NULL,
-                ReferenceOrderId BIGINT NULL FOREIGN KEY REFERENCES dbo.Orders(OrderId),
-                CreatedAt DATETIME2(7) NOT NULL DEFAULT (SYSUTCDATETIME()),
-                Notes NVARCHAR(500) NULL,
-                CONSTRAINT CK_Inventory_Quantity CHECK (QuantityChange <> 0),
-                CONSTRAINT CK_Inventory_Type CHECK (TransactionType IN ('Sale', 'Return', 'Restock', 'Adjustment'))
-            );
-            """);
-
         var repoRoot = FindRepoRoot();
-        foreach (var migrationFile in new[] { "007_AddProductsCatalogIndexes.sql", "008_AddUsersDirectoryIndex.sql" })
+        var migrationsDir = Path.Combine(repoRoot, "Database", "Migrations");
+        var migrationFiles = Directory.GetFiles(migrationsDir, "*.sql")
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (migrationFiles.Length == 0)
+            throw new InvalidOperationException($"No SQL migration scripts found in '{migrationsDir}'.");
+
+        foreach (var path in migrationFiles)
         {
-            var path = Path.Combine(repoRoot, "Database", "Migrations", migrationFile);
             var sql = await File.ReadAllTextAsync(path);
             var batches = Regex.Split(sql, @"^\s*GO\s*;?\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase)
                 .Where(b => !string.IsNullOrWhiteSpace(b));
@@ -395,16 +174,20 @@ internal static class IsolatedAuditInfrastructure
             ["PaymentExpiration:WalletMinutes"] = (expirationOptions?.WalletMinutes ?? 15).ToString(),
             ["PaymentExpiration:BankTransferHours"] = (expirationOptions?.BankTransferHours ?? 24).ToString(),
             ["PaymentExpiration:ScanIntervalSeconds"] = (expirationOptions?.ScanIntervalSeconds ?? 30).ToString(),
-            ["PaymentExpiration:BatchSize"] = (expirationOptions?.BatchSize ?? 100).ToString()
+            ["PaymentExpiration:BatchSize"] = (expirationOptions?.BatchSize ?? 100).ToString(),
+            ["PaymentProvider:UseSimulator"] = "true",
+            ["PaymentProvider:WebhookSecret"] = SimulatorWebhookSecret
         });
 
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
         builder.Services.AddApplication(builder.Configuration);
-        builder.Services.AddInfrastructure();
+        builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
         builder.Services.RemoveAll<IDbConnectionFactory>();
         builder.Services.AddSingleton<IDbConnectionFactory>(factory);
+        builder.Services.AddHealthChecks()
+            .AddCheck<Ecommerce.API.Health.SqlConnectionHealthCheck>("database");
 
         builder.Services.Configure<JwtSettings>(options =>
         {
@@ -532,11 +315,11 @@ internal static class IsolatedAuditInfrastructure
 
                 options.AddPolicy("CouponValidation", httpContext =>
                 {
-                    var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                                 ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                                 ?? "unknown";
+                    var key = httpContext.User.TryGetAuthenticatedUserId(out var couponUserId)
+                        ? $"coupon:user:{couponUserId}"
+                        : $"coupon:ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
                     return RateLimitPartition.GetFixedWindowLimiter(
-                        partitionKey: $"coupon:{userId}",
+                        partitionKey: key,
                         factory: _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = 10,
@@ -555,24 +338,37 @@ internal static class IsolatedAuditInfrastructure
 
             options.OnRejected = async (context, token) =>
             {
+                context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
                 {
                     context.HttpContext.Response.Headers.RetryAfter =
                         Math.Ceiling(retryAfter.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 }
 
-                context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                await context.HttpContext.Response.WriteAsync(
-                    "Too many requests. Please try again later.",
-                    token);
+                var problemDetails = new Microsoft.AspNetCore.Mvc.ProblemDetails
+                {
+                    Status = StatusCodes.Status429TooManyRequests,
+                    Title = "Too Many Requests",
+                    Detail = "Too many requests. Please try again later.",
+                    Instance = context.HttpContext.Request.Path,
+                    Type = "https://tools.ietf.org/html/rfc6585#section-4"
+                };
+
+                await context.HttpContext.Response.WriteAsJsonAsync(
+                    problemDetails,
+                    options: null,
+                    contentType: "application/problem+json",
+                    cancellationToken: token);
             };
         });
 
         var app = builder.Build();
         app.UseExceptionHandler();
-        app.UseRateLimiter();
         app.UseAuthentication();
+        app.UseRateLimiter();
         app.UseAuthorization();
+        app.MapHealthChecks("/health").AllowAnonymous();
         app.MapControllers();
 
         await app.StartAsync();

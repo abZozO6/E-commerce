@@ -27,12 +27,13 @@ public class CouponsController : ControllerBase
     [ProducesResponseType(typeof(CouponValidationDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<CouponValidationDto>> ValidateCoupon(
         [FromQuery] [Required] [MaxLength(50)] string code,
-        [FromQuery] [Range(typeof(decimal), "0.01", "9999999999999999.99")] decimal orderAmount)
+        [FromQuery] [Range(typeof(decimal), "0.01", "9999999999999999.99")] decimal orderAmount,
+        CancellationToken cancellationToken = default)
     {
-        var result = await _couponService.ValidateCouponAsync(code, orderAmount);
+        var result = await _couponService.ValidateCouponAsync(code, orderAmount, cancellationToken);
         return Ok(result);
     }
 
@@ -41,9 +42,12 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<CouponDto>>> GetAll()
+    [ProducesResponseType(typeof(IEnumerable<CouponDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IEnumerable<CouponDto>>> GetAll(CancellationToken cancellationToken = default)
     {
-        var coupons = await _couponService.GetAllAsync();
+        var coupons = await _couponService.GetAllAsync(cancellationToken);
         return Ok(coupons);
     }
 
@@ -52,9 +56,14 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<CouponDto>> GetById(long id)
+    [ProducesResponseType(typeof(CouponDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<CouponDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        var coupon = await _couponService.GetByIdAsync(id);
+        var coupon = await _couponService.GetByIdAsync(id, cancellationToken);
 
         if (coupon is null)
             return NotFound();
@@ -67,9 +76,14 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpGet("code/{code}")]
-    public async Task<ActionResult<CouponDto>> GetByCode(string code)
+    [ProducesResponseType(typeof(CouponDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<CouponDto>> GetByCode(string code, CancellationToken cancellationToken = default)
     {
-        var coupon = await _couponService.GetByCodeAsync(code);
+        var coupon = await _couponService.GetByCodeAsync(code, cancellationToken);
 
         if (coupon is null)
             return NotFound();
@@ -82,10 +96,15 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPost]
-    public async Task<ActionResult<CouponDto>> Create(CreateCouponDto dto)
+    [ProducesResponseType(typeof(CouponDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<CouponDto>> Create(CreateCouponDto dto, CancellationToken cancellationToken = default)
     {
-        var couponId = await _couponService.CreateAsync(dto);
-        var coupon = await _couponService.GetByIdAsync(couponId);
+        var couponId = await _couponService.CreateAsync(dto, cancellationToken);
+        var coupon = await _couponService.GetByIdAsync(couponId, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -98,9 +117,15 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(long id, UpdateCouponDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Update(long id, UpdateCouponDto dto, CancellationToken cancellationToken = default)
     {
-        bool updated = await _couponService.UpdateAsync(id, dto);
+        bool updated = await _couponService.UpdateAsync(id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -113,9 +138,15 @@ public class CouponsController : ControllerBase
     /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpDelete("{id:long}")]
-    public async Task<IActionResult> Delete(long id)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken = default)
     {
-        bool deleted = await _couponService.DeleteAsync(id);
+        bool deleted = await _couponService.DeleteAsync(id, cancellationToken);
 
         if (!deleted)
             return NotFound();

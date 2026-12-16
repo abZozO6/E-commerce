@@ -75,7 +75,8 @@ END;
 -- ============================================================
 IF EXISTS (
     SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
-    WHERE TABLE_NAME = 'PaymentStatusAuditLogs'
+    WHERE TABLE_SCHEMA = 'dbo'
+      AND TABLE_NAME = 'PaymentStatusAuditLogs'
       AND COLUMN_NAME = 'AdminUserId'
       AND IS_NULLABLE = 'NO'
 )

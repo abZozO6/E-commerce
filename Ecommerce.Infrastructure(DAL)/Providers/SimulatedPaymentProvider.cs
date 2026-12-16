@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Ecommerce.Core.Interfaces;
+using Ecommerce.Core.Options;
+using Microsoft.Extensions.Options;
 
 namespace Ecommerce.Infrastructure_DAL_.Providers;
 
@@ -9,23 +12,23 @@ namespace Ecommerce.Infrastructure_DAL_.Providers;
 /// Used in development and testing in lieu of a real payment gateway (Stripe, PayPal, etc.).
 ///
 /// SIMULATOR RULES:
-///   - Any amount ending in .00 → Succeeded
-///   - Any amount ending in .01 → Failed
-///   - Any other amount → Succeeded (default)
-///   - Webhook signature: HMAC-SHA256 of the raw payload using <see cref="SimulatorWebhookSecret"/>
+///   - Webhook signature: HMAC-SHA256 of the raw payload using <see cref="SimulatedPaymentOptions.WebhookSecret"/>
+///   - Optional replay guard: X-Webhook-Timestamp (UTC Unix seconds) within ±5 minutes when provided
 ///
-/// Replace this class with a real provider implementation before going to production.
-/// Update the DI registration in <c>Ecommerce.Infrastructure.DependencyInjection</c>.
+/// Gated to Development/Testing environments via <c>DependencyInjection.AddInfrastructure</c>.
 /// </summary>
 public sealed class SimulatedPaymentProvider : IPaymentProvider
 {
-    /// <summary>
-    /// Secret used to sign and verify simulated webhook payloads.
-    /// In production this would come from configuration / secrets management.
-    /// </summary>
-    public const string SimulatorWebhookSecret = "simulator-webhook-secret-dev-only";
-
     private const string BaseCheckoutUrl = "https://simulator.payments.local/checkout/";
+    private static readonly TimeSpan WebhookTimestampTolerance = TimeSpan.FromMinutes(5);
+    private readonly string _webhookSecret;
+
+    public SimulatedPaymentProvider(IOptions<SimulatedPaymentOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Value.Validate();
+        _webhookSecret = options.Value.WebhookSecret.Trim();
+    }
 
     public string ProviderName => "Simulator";
 
@@ -35,6 +38,8 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
         string currency,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
 
@@ -43,7 +48,6 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
 
         ArgumentException.ThrowIfNullOrWhiteSpace(currency);
 
-        // Generate a deterministic but unique-enough session ID.
         var sessionId = $"SIM-{orderId}-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
 
         return Task.FromResult(new ProviderSessionResult
@@ -62,19 +66,53 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
     public Task<ProviderNotificationResult> VerifyNotificationAsync(
         string payload,
         string signature,
+        CancellationToken cancellationToken = default) =>
+        VerifyNotificationAsync(payload, signature, timestampHeader: null, cancellationToken);
+
+    /// <summary>
+    /// Verifies an HMAC-SHA256 webhook signature and optional <c>X-Webhook-Timestamp</c> (UTC Unix seconds within ±5 minutes).
+    /// </summary>
+    public Task<ProviderNotificationResult> VerifyNotificationAsync(
+        string payload,
+        string signature,
+        string? timestampHeader,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string signedContent = payload;
+
+        if (!string.IsNullOrWhiteSpace(timestampHeader))
+        {
+            var trimmedTimestamp = timestampHeader.Trim();
+            if (!long.TryParse(trimmedTimestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds))
+                return Task.FromResult(Reject("Invalid webhook timestamp header."));
+
+            DateTimeOffset timestampUtc;
+            try
+            {
+                timestampUtc = DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return Task.FromResult(Reject("Invalid webhook timestamp header."));
+            }
+
+            if ((DateTimeOffset.UtcNow - timestampUtc).Duration() > WebhookTimestampTolerance)
+                return Task.FromResult(Reject("Webhook timestamp is outside the allowed tolerance window."));
+
+            signedContent = $"{trimmedTimestamp}.{payload}";
+        }
+
         if (string.IsNullOrWhiteSpace(payload))
             return Task.FromResult(Reject("Payload is empty."));
 
         if (string.IsNullOrWhiteSpace(signature))
             return Task.FromResult(Reject("Signature is missing."));
 
-        // Verify HMAC-SHA256 signature.
-        if (!VerifyHmac(payload, signature))
+        if (!VerifyHmac(signedContent, signature, _webhookSecret))
             return Task.FromResult(Reject("Webhook signature verification failed."));
 
-        // Parse payload: paymentId=123&status=Succeeded&ref=SIM-123-...
         var fields = ParseQueryString(payload);
 
         if (!fields.TryGetValue("paymentId", out var paymentIdRaw) ||
@@ -102,12 +140,13 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
         decimal amount,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         ArgumentException.ThrowIfNullOrWhiteSpace(providerReference);
 
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount));
 
-        // Simulator always accepts refunds.
         var refundRef = $"REF-{providerReference}-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
 
         return Task.FromResult(new ProviderRefundResult
@@ -118,33 +157,58 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
     }
 
     /// <summary>
-    /// Generates a simulator webhook payload + its HMAC-SHA256 signature header value.
-    /// Used in tests and by the simulator checkout to call back into the webhook endpoint.
+    /// Generates a simulator webhook payload + its HMAC-SHA256 signature header value using the supplied secret.
     /// </summary>
     public static (string Payload, string SignatureHeader) BuildWebhookPayload(
         long paymentId,
         string status,
+        string webhookSecret,
         string? providerReference = null)
     {
+        if (string.IsNullOrWhiteSpace(webhookSecret))
+            throw new ArgumentException("Webhook secret is required.", nameof(webhookSecret));
+
         var payload = $"paymentId={paymentId}&status={status}";
 
         if (!string.IsNullOrWhiteSpace(providerReference))
             payload += $"&ref={providerReference}";
 
-        var signatureHeader = ComputeHmacHeader(payload);
+        var signatureHeader = ComputeHmacHeader(payload, webhookSecret);
         return (payload, signatureHeader);
+    }
+
+    /// <summary>
+    /// Generates a simulator webhook payload + timestamp header + HMAC-SHA256 signature bound to <c>{timestamp}.{payload}</c>.
+    /// </summary>
+    public static (string Payload, string SignatureHeader, string TimestampHeader) BuildTimestampedWebhookPayload(
+        long paymentId,
+        string status,
+        string webhookSecret,
+        string? providerReference = null,
+        long? unixTimestampSeconds = null)
+    {
+        if (string.IsNullOrWhiteSpace(webhookSecret))
+            throw new ArgumentException("Webhook secret is required.", nameof(webhookSecret));
+
+        var payload = $"paymentId={paymentId}&status={status}";
+
+        if (!string.IsNullOrWhiteSpace(providerReference))
+            payload += $"&ref={providerReference}";
+
+        var ts = (unixTimestampSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToString(CultureInfo.InvariantCulture);
+        var signatureHeader = ComputeHmacHeader($"{ts}.{payload}", webhookSecret);
+        return (payload, signatureHeader, ts);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
 
-    private static bool VerifyHmac(string payload, string signatureHeader)
+    private static bool VerifyHmac(string payload, string signatureHeader, string webhookSecret)
     {
-        // Expect format: "sha256=<hex>"
         if (!signatureHeader.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase))
             return false;
 
         var receivedHex = signatureHeader["sha256=".Length..].Trim();
-        var expectedHeader = ComputeHmacHeader(payload);
+        var expectedHeader = ComputeHmacHeader(payload, webhookSecret);
         var expectedHex = expectedHeader["sha256=".Length..];
 
         if (receivedHex.Length != expectedHex.Length)
@@ -152,7 +216,6 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
 
         try
         {
-            // Constant-time comparison to prevent timing attacks.
             return CryptographicOperations.FixedTimeEquals(
                 Convert.FromHexString(receivedHex),
                 Convert.FromHexString(expectedHex));
@@ -163,9 +226,9 @@ public sealed class SimulatedPaymentProvider : IPaymentProvider
         }
     }
 
-    private static string ComputeHmacHeader(string payload)
+    private static string ComputeHmacHeader(string payload, string webhookSecret)
     {
-        var key = Encoding.UTF8.GetBytes(SimulatorWebhookSecret);
+        var key = Encoding.UTF8.GetBytes(webhookSecret);
         var data = Encoding.UTF8.GetBytes(payload);
         var hash = HMACSHA256.HashData(key, data);
         return $"sha256={Convert.ToHexString(hash).ToLowerInvariant()}";

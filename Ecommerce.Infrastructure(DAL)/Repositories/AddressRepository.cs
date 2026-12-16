@@ -1,4 +1,8 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
@@ -15,11 +19,12 @@ public class AddressRepository : IAddressRepository
             ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public async Task<Address?> GetByIdAsync(long addressId)
+    public async Task<Address?> GetByIdAsync(long addressId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(addressId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT AddressId, UserId, Label, City, Street,
@@ -29,14 +34,15 @@ public class AddressRepository : IAddressRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Address>(
-            sql, new { AddressId = addressId });
+            new CommandDefinition(sql, new { AddressId = addressId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<Address>> GetByUserIdAsync(long userId)
+    public async Task<IEnumerable<Address>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT AddressId, UserId, Label, City, Street,
@@ -47,10 +53,10 @@ public class AddressRepository : IAddressRepository
             """;
 
         return await connection.QueryAsync<Address>(
-            sql, new { UserId = userId });
+            new CommandDefinition(sql, new { UserId = userId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<long> CreateAsync(Address address)
+    public async Task<long> CreateAsync(Address address, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(address);
 
@@ -93,20 +99,22 @@ public class AddressRepository : IAddressRepository
 
         return await DbTransactionHelper.ExecuteAsync(
             connection,
-            (db, transaction, cancellationToken) =>
+            (db, transaction, ct) =>
                 db.ExecuteScalarAsync<long>(
                     new CommandDefinition(
                         sql,
                         address,
                         transaction: transaction,
-                        cancellationToken: cancellationToken)));
+                        cancellationToken: ct)),
+            cancellationToken);
     }
 
-    public async Task<bool> UpdateAsync(Address address)
+    public async Task<bool> UpdateAsync(Address address, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(address);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Addresses
@@ -119,12 +127,13 @@ public class AddressRepository : IAddressRepository
               AND UserId = @UserId;
             """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, address);
+        int rowsAffected = await connection.ExecuteAsync(
+            new CommandDefinition(sql, address, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
 
-    public async Task<bool> DeleteAsync(long addressId, long userId)
+    public async Task<bool> DeleteAsync(long addressId, long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(addressId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
@@ -171,16 +180,17 @@ public class AddressRepository : IAddressRepository
 
         return await DbTransactionHelper.ExecuteAsync(
             connection,
-            (db, transaction, cancellationToken) =>
+            (db, transaction, ct) =>
                 db.ExecuteScalarAsync<int>(
                     new CommandDefinition(
                         sql,
                         new { AddressId = addressId, UserId = userId },
                         transaction: transaction,
-                        cancellationToken: cancellationToken))) == 1;
+                        cancellationToken: ct)),
+            cancellationToken) == 1;
     }
 
-    public async Task<bool> SetDefaultAddressAsync(long addressId,long userId)
+    public async Task<bool> SetDefaultAddressAsync(long addressId, long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(addressId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
@@ -215,12 +225,13 @@ public class AddressRepository : IAddressRepository
 
         return await DbTransactionHelper.ExecuteAsync(
             connection,
-            (db, transaction, cancellationToken) =>
+            (db, transaction, ct) =>
                 db.ExecuteScalarAsync<int>(
                     new CommandDefinition(
                         sql,
                         new { AddressId = addressId, UserId = userId },
                         transaction: transaction,
-                        cancellationToken: cancellationToken))) == 1;
+                        cancellationToken: ct)),
+            cancellationToken) == 1;
     }
 }

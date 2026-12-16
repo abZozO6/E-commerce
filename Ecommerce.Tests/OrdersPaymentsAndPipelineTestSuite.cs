@@ -24,18 +24,25 @@ using Ecommerce.Application_BAL_.DTOs.Orders;
 using Ecommerce.Application_BAL_.DTOs.Payments;
 using Ecommerce.Application_BAL_.DTOs.Products;
 using Ecommerce.Application_BAL_.Interfaces;
+using Ecommerce.Application_BAL_.Services;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Exceptions;
+using Ecommerce.Core.Helpers;
+using Ecommerce.Core.Interfaces;
 using Ecommerce.Core.Options;
+using Ecommerce.Infrastructure;
 using Ecommerce.Infrastructure_DAL_.BackgroundServices;
 using Ecommerce.Infrastructure_DAL_.Providers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Ecommerce.Tests;
 
@@ -44,6 +51,50 @@ internal static class OrdersPaymentsAndPipelineTestSuite
     private sealed class TestDbException : DbException
     {
         public TestDbException(string message) : base(message) { }
+    }
+
+    private sealed class TestHostEnv : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Production;
+        public string ApplicationName { get; set; } = "Ecommerce.Api";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class CountingRefundProvider : IPaymentProvider
+    {
+        private readonly SimulatedPaymentProvider _inner;
+        private int _refundCalls;
+        public int RefundCalls => Volatile.Read(ref _refundCalls);
+
+        public CountingRefundProvider(Microsoft.Extensions.Options.IOptions<SimulatedPaymentOptions> options) =>
+            _inner = new SimulatedPaymentProvider(options);
+
+        public string ProviderName => _inner.ProviderName;
+
+        public Task<ProviderSessionResult> CreateSessionAsync(long orderId, decimal amount, string currency, CancellationToken cancellationToken = default) =>
+            _inner.CreateSessionAsync(orderId, amount, currency, cancellationToken);
+
+        public Task<ProviderNotificationResult> VerifyNotificationAsync(string payload, string signature, CancellationToken cancellationToken = default) =>
+            _inner.VerifyNotificationAsync(payload, signature, cancellationToken);
+
+        public async Task<ProviderRefundResult> RefundAsync(string providerReference, decimal amount, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _refundCalls);
+            await Task.Delay(40, cancellationToken);
+            return await _inner.RefundAsync(providerReference, amount, cancellationToken);
+        }
+    }
+
+    private sealed class StubRealPaymentProvider : IPaymentProvider
+    {
+        public string ProviderName => "RealGateway";
+        public Task<ProviderSessionResult> CreateSessionAsync(long orderId, decimal amount, string currency, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<ProviderNotificationResult> VerifyNotificationAsync(string payload, string signature, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public Task<ProviderRefundResult> RefundAsync(string providerReference, decimal amount, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
     }
 
     public static async Task<int> RunAsync()
@@ -225,6 +276,33 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                     }
                 }
 
+                // LOW-04: Different authenticated user from same IP keeps independent CouponValidation quota
+                using var cust2RlResp = await client.SendAsync(Authed(HttpMethod.Post, "/api/Coupons/validate?code=PCT3333&orderAmount=100.05", cust2Token));
+
+                // HIGH-02: Shared CouponDiscountCalculator zero MaxDiscountAmount cap & unknown type guard
+                decimal zeroCapDiscount = CouponDiscountCalculator.CalculateDiscount(
+                    new Coupon { DiscountType = "Percentage", DiscountValue = 25m, MaxDiscountAmount = 0m },
+                    200m);
+                bool unknownTypeRejected = false;
+                try
+                {
+                    CouponDiscountCalculator.CalculateDiscount(
+                        new Coupon { DiscountType = "BogoUnknown", DiscountValue = 10m },
+                        100m);
+                }
+                catch (InvalidOperationException)
+                {
+                    unknownTypeRejected = true;
+                }
+
+                // E-01: Checkout rejects unknown/expired/invalid coupons with the exact same generic message as /api/Coupons/validate
+                await client.SendAsync(Authed(HttpMethod.Post, "/api/cart/items", cust1Token, new AddCartItemDto { ProductId = prodNormal!.ProductId, Quantity = 1 }));
+                using var chkUnknownResp = await client.SendAsync(Authed(HttpMethod.Post, "/api/Orders", cust1Token, new CreateOrderDto { AddressId = addr1!.AddressId, CouponCode = "NO_SUCH_CPN", PaymentMethod = "Card" }));
+                using var chkExpiredResp = await client.SendAsync(Authed(HttpMethod.Post, "/api/Orders", cust1Token, new CreateOrderDto { AddressId = addr1.AddressId, CouponCode = "OLDEXP", PaymentMethod = "Card" }));
+                var chkUnknownBody = await chkUnknownResp.Content.ReadAsStringAsync();
+                var chkExpiredBody = await chkExpiredResp.Content.ReadAsStringAsync();
+                await client.SendAsync(Authed(HttpMethod.Delete, "/api/cart/items", cust1Token));
+
                 Assert(createPctResp.StatusCode == HttpStatusCode.Created &&
                        createExpResp.StatusCode == HttpStatusCode.Created &&
                        valOk!.IsValid &&
@@ -233,11 +311,18 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                        !valLow!.IsValid &&
                        !valExp!.IsValid &&
                        valExp.Message == "This coupon is invalid or cannot be applied." &&
+                       chkUnknownResp.StatusCode == HttpStatusCode.Conflict &&
+                       chkExpiredResp.StatusCode == HttpStatusCode.Conflict &&
+                       chkUnknownBody.Contains("This coupon is invalid or cannot be applied.") &&
+                       chkExpiredBody.Contains("This coupon is invalid or cannot be applied.") &&
                        rlStatuses.Count(s => s == HttpStatusCode.OK) == 7 &&
                        rlStatuses.Last() == HttpStatusCode.TooManyRequests &&
-                       hasRetryAfter,
-                    "ORD-CPN-01: Coupons apply AwayFromZero rounding, bounds, generic failure text, and 10/min CouponValidation 429 rate limit",
-                    $"discount={valOk?.DiscountAmount}, rl={string.Join(",", rlStatuses)}");
+                       hasRetryAfter &&
+                       cust2RlResp.StatusCode == HttpStatusCode.OK &&
+                       zeroCapDiscount == 0.00m &&
+                       unknownTypeRejected,
+                    "ORD-CPN-01: Coupons apply AwayFromZero rounding, zero-cap/type guards, generic anti-enumeration text (E-01), and per-user rate limit",
+                    $"discount={valOk?.DiscountAmount}, cust2={(int)cust2RlResp.StatusCode}, zeroCap={zeroCapDiscount}, rl={string.Join(",", rlStatuses)}");
             }
 
             // ====================================================================
@@ -375,6 +460,10 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                 var initRes = await initResp.Content.ReadFromJsonAsync<InitiatePaymentResult>(jsonOpts);
                 long paymentId = initRes!.PaymentId;
 
+                // Foreign customer and non-existent order payment lookups must return 404 NotFound (LOW-01)
+                using var foreignOrdPayResp = await client.SendAsync(Authed(HttpMethod.Get, $"/api/Payments/order/{orderId}", cust2Token));
+                using var missingOrdPayResp = await client.SendAsync(Authed(HttpMethod.Get, "/api/Payments/order/999999", cust1Token));
+
                 // Duplicate active Pending initiation blocked
                 using var dupInitResp = await client.SendAsync(Authed(HttpMethod.Post, $"/api/Payments/order/{orderId}", cust1Token, new CreatePaymentDto { Provider = "Simulator" }));
 
@@ -387,21 +476,54 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                 using var malformedHexResp = await client.SendAsync(malformedHexReq);
 
                 // Tampered payload rejected 401
-                var (validPayload, validSig) = SimulatedPaymentProvider.BuildWebhookPayload(paymentId, "Succeeded", $"SIM-OK-{paymentId}");
+                var (validPayload, validSig, validTs) = SimulatedPaymentProvider.BuildTimestampedWebhookPayload(
+                    paymentId,
+                    "Succeeded",
+                    IsolatedAuditInfrastructure.SimulatorWebhookSecret,
+                    $"SIM-OK-{paymentId}");
                 using var tamperedReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
                 {
                     Content = new StringContent($"paymentId={paymentId}&status=Succeeded&ref=TAMPERED")
                 };
                 tamperedReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                tamperedReq.Headers.TryAddWithoutValidation("X-Webhook-Timestamp", validTs);
                 using var tamperedResp = await client.SendAsync(tamperedReq);
 
-                // Valid HMAC webhook settles payment + confirms order
+                // SEC-03: Stale, stripped, or re-stamped X-Webhook-Timestamp rejected with 401 before settling payment
+                using var staleTsReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
+                {
+                    Content = new StringContent(validPayload)
+                };
+                staleTsReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                staleTsReq.Headers.TryAddWithoutValidation("X-Webhook-Timestamp", DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds().ToString());
+                using var staleTsResp = await client.SendAsync(staleTsReq);
+
+                using var strippedTsReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
+                {
+                    Content = new StringContent(validPayload)
+                };
+                strippedTsReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                using var strippedTsResp = await client.SendAsync(strippedTsReq);
+
+                using var restampedTsReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
+                {
+                    Content = new StringContent(validPayload)
+                };
+                restampedTsReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                restampedTsReq.Headers.TryAddWithoutValidation("X-Webhook-Timestamp", (long.Parse(validTs) + 5).ToString());
+                using var restampedTsResp = await client.SendAsync(restampedTsReq);
+
+                // Valid HMAC webhook + bound X-Webhook-Timestamp settles payment + confirms order
                 using var validWhReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
                 {
                     Content = new StringContent(validPayload)
                 };
                 validWhReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                validWhReq.Headers.TryAddWithoutValidation("X-Webhook-Timestamp", validTs);
                 using var validWhResp = await client.SendAsync(validWhReq);
+
+                // F-02: Customer attempting to cancel their own Paid order gets 409 Conflict (not 404)
+                using var custCancelPaidResp = await client.SendAsync(Authed(HttpMethod.Post, $"/api/Orders/my/{orderId}/cancel", cust1Token));
 
                 // Duplicate Succeeded webhook is idempotent (200)
                 using var dupWhReq = new HttpRequestMessage(HttpMethod.Post, "/api/Payments/webhook")
@@ -409,6 +531,7 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                     Content = new StringContent(validPayload)
                 };
                 dupWhReq.Headers.TryAddWithoutValidation("X-Signature", validSig);
+                dupWhReq.Headers.TryAddWithoutValidation("X-Webhook-Timestamp", validTs);
                 using var dupWhResp = await client.SendAsync(dupWhReq);
 
                 // Paid order cannot be cancelled by admin before refund
@@ -440,11 +563,20 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                     ? JsonSerializer.Deserialize<List<PaymentStatusAuditLogDto>>(payAuditRaw, jsonOpts)
                     : null;
 
+                // G-03: Non-existent payment audit logs must return 404 NotFound
+                using var missingPayAuditResp = await client.SendAsync(Authed(HttpMethod.Get, "/api/Payments/999999/audit-logs", adminToken));
+
                 Assert(initResp.StatusCode == HttpStatusCode.Created &&
+                       foreignOrdPayResp.StatusCode == HttpStatusCode.NotFound &&
+                       missingOrdPayResp.StatusCode == HttpStatusCode.NotFound &&
                        dupInitResp.StatusCode == HttpStatusCode.Conflict &&
                        malformedHexResp.StatusCode == HttpStatusCode.Unauthorized &&
                        tamperedResp.StatusCode == HttpStatusCode.Unauthorized &&
+                       staleTsResp.StatusCode == HttpStatusCode.Unauthorized &&
+                       strippedTsResp.StatusCode == HttpStatusCode.Unauthorized &&
+                       restampedTsResp.StatusCode == HttpStatusCode.Unauthorized &&
                        validWhResp.StatusCode == HttpStatusCode.OK &&
+                       custCancelPaidResp.StatusCode == HttpStatusCode.Conflict &&
                        dupWhResp.StatusCode == HttpStatusCode.OK &&
                        cancelPaidResp.StatusCode == HttpStatusCode.Conflict &&
                        invCustResp.StatusCode == HttpStatusCode.Forbidden &&
@@ -454,9 +586,10 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                        cancelAfterRefundResp.StatusCode == HttpStatusCode.NoContent &&
                        stockAfterCancel == stockBeforeCancel + 2 &&
                        (ordAudits?.Count ?? 0) >= 1 &&
-                       (payAudits?.Count ?? 0) >= 1,
-                    "ORD-PAY-01: Full Card Payment/Webhook (DEF-01 401)/Idempotency/Refund/Cancel/StockRestore/Audit lifecycle verified",
-                    $"init={(int)initResp.StatusCode}, refund={(int)refundResp.StatusCode}, dupRefund={(int)dupRefundResp.StatusCode}, cancel={(int)cancelAfterRefundResp.StatusCode}, ordAudit={(int)ordAuditResp.StatusCode}, payAudit={(int)payAuditResp.StatusCode} ({payAuditRaw})");
+                       (payAudits?.Count ?? 0) >= 1 &&
+                       missingPayAuditResp.StatusCode == HttpStatusCode.NotFound,
+                    "ORD-PAY-01: Full Card Payment/Webhook (DEF-01/G-01 401)/F-02 409/Idempotency/Refund/Cancel/StockRestore/Audit (G-03 404) verified",
+                    $"init={(int)initResp.StatusCode}, staleTs={(int)staleTsResp.StatusCode}, custCancelPaid={(int)custCancelPaidResp.StatusCode}, missingAudit={(int)missingPayAuditResp.StatusCode}, refund={(int)refundResp.StatusCode}, cancel={(int)cancelAfterRefundResp.StatusCode}");
             }
 
             // ORD-EXP-01: Payment Retry & PaymentExpirationService batch expiration
@@ -528,6 +661,12 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                 using var delivOkResp = await client.SendAsync(Authed(HttpMethod.Put, $"/api/Orders/{codOrderId}/status", adminToken, new AdminUpdateOrderStatusDto { NewStatus = "Delivered", Reason = "Handed over" }));
                 using var invalidBackResp = await client.SendAsync(Authed(HttpMethod.Put, $"/api/Orders/{codOrderId}/status", adminToken, new AdminUpdateOrderStatusDto { NewStatus = "Pending", Reason = "Invalid" }));
 
+                // F-01: Transition Delivered -> Returned must restore product stock & write InventoryTransactions 'Return' row once
+                var stockBeforeReturn = await conn.ExecuteScalarAsync<int>("SELECT StockQuantity FROM dbo.Products WHERE ProductId = @Id;", new { Id = prodNormal.ProductId });
+                using var returnOkResp = await client.SendAsync(Authed(HttpMethod.Put, $"/api/Orders/{codOrderId}/status", adminToken, new AdminUpdateOrderStatusDto { NewStatus = "Returned", Reason = "Customer returned COD item" }));
+                var stockAfterReturn = await conn.ExecuteScalarAsync<int>("SELECT StockQuantity FROM dbo.Products WHERE ProductId = @Id;", new { Id = prodNormal.ProductId });
+                var returnTxCount = await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.InventoryTransactions WHERE ReferenceOrderId = @Id AND TransactionType = 'Return';", new { Id = codOrderId });
+
                 // Refund on COD (no online ProviderReference) cleanly rejected
                 using var codRefundResp = await client.SendAsync(Authed(HttpMethod.Post, $"/api/Payments/{codPaymentId}/refund", adminToken, new RefundPaymentDto { Reason = "Test COD refund" }));
 
@@ -542,9 +681,12 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                        dupCollectResp.StatusCode == HttpStatusCode.Conflict &&
                        delivOkResp.StatusCode == HttpStatusCode.NoContent &&
                        invalidBackResp.StatusCode == HttpStatusCode.Conflict &&
+                       returnOkResp.StatusCode == HttpStatusCode.NoContent &&
+                       stockAfterReturn == stockBeforeReturn + 1 &&
+                       returnTxCount == 1 &&
                        (int)codRefundResp.StatusCode is 400 or 409,
-                    "ORD-COD-01: COD blocks online pay, blocks Delivered before cash collection, enforces Admin collection idempotency & state transitions",
-                    $"codOrd={(int)codOrdResp.StatusCode}, s1={(int)s1.StatusCode}, preDel={(int)preCodDelivResp.StatusCode}, admCol={(int)admCollectResp.StatusCode}, delOk={(int)delivOkResp.StatusCode}, codRef={(int)codRefundResp.StatusCode}");
+                    "ORD-COD-01: COD blocks online pay, blocks Delivered before cash collection, restores stock on Returned (F-01), enforces Admin collection & transitions",
+                    $"codOrd={(int)codOrdResp.StatusCode}, delOk={(int)delivOkResp.StatusCode}, ret={(int)returnOkResp.StatusCode}, stockDiff={stockAfterReturn - stockBeforeReturn}, retTx={returnTxCount}, codRef={(int)codRefundResp.StatusCode}");
             }
 
             // ====================================================================
@@ -579,12 +721,21 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                     loginStatuses.Add(r.StatusCode);
                 }
 
+                var rlBody = await reg4Resp.Content.ReadAsStringAsync();
+                using var rlDoc = JsonDocument.Parse(rlBody);
+                bool isProblemDetails = string.Equals(reg4Resp.Content.Headers.ContentType?.MediaType, "application/problem+json", StringComparison.OrdinalIgnoreCase) &&
+                                        rlDoc.RootElement.TryGetProperty("status", out var rlStatusEl) &&
+                                        rlStatusEl.GetInt32() == 429 &&
+                                        rlDoc.RootElement.TryGetProperty("title", out var rlTitleEl) &&
+                                        rlTitleEl.GetString() == "Too Many Requests";
+
                 Assert(reg4Resp.StatusCode == HttpStatusCode.TooManyRequests &&
                        reg4Resp.Headers.RetryAfter != null &&
+                       isProblemDetails &&
                        loginStatuses.Take(5).All(s => s == HttpStatusCode.Unauthorized) &&
                        loginStatuses[5] == HttpStatusCode.TooManyRequests,
-                    "SEC-RL-01: Register (3/10min) & Login (5/min) return 429 + Retry-After and resist X-Forwarded-For spoofing",
-                    $"reg4={(int)reg4Resp.StatusCode}, login={string.Join(",", loginStatuses)}");
+                    "SEC-RL-01: Register (3/10min) & Login (5/min) return 429 ProblemDetails + Retry-After and resist X-Forwarded-For spoofing",
+                    $"reg4={(int)reg4Resp.StatusCode}, contentType={reg4Resp.Content.Headers.ContentType}, login={string.Join(",", loginStatuses)}");
             }
 
             // ====================================================================
@@ -595,71 +746,83 @@ internal static class OrdersPaymentsAndPipelineTestSuite
             Console.WriteLine("--------------------------------------------------------------------------------");
 
             {
-                // Bulk seed 200 active products in isolated LocalDB
-                var seedRows = Enumerable.Range(1, 200).Select(i => new
+                var (perfApp, perfClient) = await IsolatedAuditInfrastructure.StartIsolatedApiHostAsync(
+                    factory,
+                    environmentName: "Development",
+                    enableRateLimiter: false);
+                try
                 {
-                    BrandId = brand!.BrandId,
-                    CategoryId = cat!.CategoryId,
-                    Name = $"Benchmark Gear Model {i:D3}",
-                    Slug = $"benchmark-gear-model-{i:D3}",
-                    SKU = $"BMK-{i:D6}",
-                    Price = 25.00m + (i * 2.50m),
-                    Stock = 50
-                });
-                await conn.ExecuteAsync("""
-                    INSERT INTO dbo.Products (BrandId, CategoryId, Name, Slug, SKU, Price, StockQuantity, IsActive)
-                    VALUES (@BrandId, @CategoryId, @Name, @Slug, @SKU, @Price, @Stock, 1);
-                    """, seedRows);
+                    // Bulk seed 200 active products in isolated LocalDB
+                    var seedRows = Enumerable.Range(1, 200).Select(i => new
+                    {
+                        BrandId = brand!.BrandId,
+                        CategoryId = cat!.CategoryId,
+                        Name = $"Benchmark Gear Model {i:D3}",
+                        Slug = $"benchmark-gear-model-{i:D3}",
+                        SKU = $"BMK-{i:D6}",
+                        Price = 25.00m + (i * 2.50m),
+                        Stock = 50
+                    });
+                    await conn.ExecuteAsync("""
+                        INSERT INTO dbo.Products (BrandId, CategoryId, Name, Slug, SKU, Price, StockQuantity, IsActive)
+                        VALUES (@BrandId, @CategoryId, @Name, @Slug, @SKU, @Price, @Stock, 1);
+                        """, seedRows);
 
-                var sampleIds = (await conn.QueryAsync<long>("SELECT TOP 3 ProductId FROM dbo.Products WHERE SKU LIKE N'BMK-%' ORDER BY ProductId;")).ToList();
+                    var sampleIds = (await conn.QueryAsync<long>("SELECT TOP 3 ProductId FROM dbo.Products WHERE SKU LIKE N'BMK-%' ORDER BY ProductId;")).ToList();
 
-                // Warm-up calls before measuring
-                await client.GetAsync("/api/Products?pageNumber=1&pageSize=12");
-                await client.GetAsync($"/api/Products/{sampleIds[0]}/details");
+                    // Warm-up calls before measuring
+                    await perfClient.GetAsync("/api/Products?pageNumber=1&pageSize=12");
+                    await perfClient.GetAsync($"/api/Products/{sampleIds[0]}/details");
 
-                var sw = Stopwatch.StartNew();
-                using var catalogResp = await client.GetAsync("/api/Products?pageNumber=1&pageSize=12");
-                sw.Stop();
-                var catalogMs = sw.Elapsed.TotalMilliseconds;
+                    var sw = Stopwatch.StartNew();
+                    using var catalogResp = await perfClient.GetAsync("/api/Products?pageNumber=1&pageSize=12");
+                    sw.Stop();
+                    var catalogMs = sw.Elapsed.TotalMilliseconds;
 
-                sw.Restart();
-                using var filterResp = await client.GetAsync($"/api/Products?categoryId={cat!.CategoryId}&minPrice=50&maxPrice=300&sortBy=price_asc&pageNumber=1&pageSize=12");
-                sw.Stop();
-                var filterMs = sw.Elapsed.TotalMilliseconds;
+                    sw.Restart();
+                    using var filterResp = await perfClient.GetAsync($"/api/Products?categoryId={cat!.CategoryId}&minPrice=50&maxPrice=300&sortBy=price_asc&pageNumber=1&pageSize=12");
+                    sw.Stop();
+                    var filterMs = sw.Elapsed.TotalMilliseconds;
 
-                sw.Restart();
-                using var detailsResp = await client.GetAsync($"/api/Products/{sampleIds[0]}/details");
-                sw.Stop();
-                var detailsMs = sw.Elapsed.TotalMilliseconds;
+                    sw.Restart();
+                    using var detailsResp = await perfClient.GetAsync($"/api/Products/{sampleIds[0]}/details");
+                    sw.Stop();
+                    var detailsMs = sw.Elapsed.TotalMilliseconds;
 
-                foreach (var pid in sampleIds)
-                {
-                    await client.SendAsync(Authed(HttpMethod.Post, "/api/cart/items", cust1Token, new AddCartItemDto { ProductId = pid, Quantity = 1 }));
+                    foreach (var pid in sampleIds)
+                    {
+                        await perfClient.SendAsync(Authed(HttpMethod.Post, "/api/cart/items", cust1Token, new AddCartItemDto { ProductId = pid, Quantity = 1 }));
+                    }
+                    sw.Restart();
+                    using var checkoutPerfResp = await perfClient.SendAsync(Authed(HttpMethod.Post, "/api/Orders", cust1Token, new CreateOrderDto { AddressId = addr1!.AddressId, PaymentMethod = "Card" }));
+                    sw.Stop();
+                    var checkoutMs = sw.Elapsed.TotalMilliseconds;
+
+                    sw.Restart();
+                    using var myOrdersResp = await perfClient.SendAsync(Authed(HttpMethod.Get, "/api/Orders/my", cust1Token));
+                    sw.Stop();
+                    var myOrdersMs = sw.Elapsed.TotalMilliseconds;
+
+                    Console.WriteLine($"  [PERF] 200-Product LocalDB Latency Metrics:");
+                    Console.WriteLine($"         Catalog Page (12 items): {catalogMs:F1} ms");
+                    Console.WriteLine($"         Filtered Sort Catalog  : {filterMs:F1} ms");
+                    Console.WriteLine($"         Product Details        : {detailsMs:F1} ms");
+                    Console.WriteLine($"         3-Item Checkout        : {checkoutMs:F1} ms");
+                    Console.WriteLine($"         My Orders History      : {myOrdersMs:F1} ms");
+
+                    Assert(catalogResp.StatusCode == HttpStatusCode.OK &&
+                           filterResp.StatusCode == HttpStatusCode.OK &&
+                           detailsResp.StatusCode == HttpStatusCode.OK &&
+                           checkoutPerfResp.StatusCode == HttpStatusCode.Created &&
+                           myOrdersResp.StatusCode == HttpStatusCode.OK &&
+                           catalogMs < 2000 && checkoutMs < 2000,
+                        "PERF-01: Seeded 200-product catalog, filter, details, 3-item checkout & order history succeed within 2000ms budget");
                 }
-                sw.Restart();
-                using var checkoutPerfResp = await client.SendAsync(Authed(HttpMethod.Post, "/api/Orders", cust1Token, new CreateOrderDto { AddressId = addr1!.AddressId, PaymentMethod = "Card" }));
-                sw.Stop();
-                var checkoutMs = sw.Elapsed.TotalMilliseconds;
-
-                sw.Restart();
-                using var myOrdersResp = await client.SendAsync(Authed(HttpMethod.Get, "/api/Orders/my", cust1Token));
-                sw.Stop();
-                var myOrdersMs = sw.Elapsed.TotalMilliseconds;
-
-                Console.WriteLine($"  [PERF] 200-Product LocalDB Latency Metrics:");
-                Console.WriteLine($"         Catalog Page (12 items): {catalogMs:F1} ms");
-                Console.WriteLine($"         Filtered Sort Catalog  : {filterMs:F1} ms");
-                Console.WriteLine($"         Product Details        : {detailsMs:F1} ms");
-                Console.WriteLine($"         3-Item Checkout        : {checkoutMs:F1} ms");
-                Console.WriteLine($"         My Orders History      : {myOrdersMs:F1} ms");
-
-                Assert(catalogResp.StatusCode == HttpStatusCode.OK &&
-                       filterResp.StatusCode == HttpStatusCode.OK &&
-                       detailsResp.StatusCode == HttpStatusCode.OK &&
-                       checkoutPerfResp.StatusCode == HttpStatusCode.Created &&
-                       myOrdersResp.StatusCode == HttpStatusCode.OK &&
-                       catalogMs < 2000 && checkoutMs < 2000,
-                    "PERF-01: Seeded 200-product catalog, filter, details, 3-item checkout & order history succeed within 2000ms budget");
+                finally
+                {
+                    perfClient.Dispose();
+                    await perfApp.DisposeAsync();
+                }
             }
 
             // ====================================================================
@@ -718,6 +881,188 @@ internal static class OrdersPaymentsAndPipelineTestSuite
                        !r500.Body.Contains("Wrapped business op", StringComparison.OrdinalIgnoreCase),
                     "SEC-EX-01: GlobalExceptionHandler maps 400/401/403/404/409/502/500 cleanly and masks nested DB & provider diagnostics in Production",
                     $"502={(int)r502.Status}, 500={(int)r500.Status}");
+            }
+
+            // ====================================================================
+            // 7. HIGH-01: PAYMENT PROVIDER ENVIRONMENT GATING & OPTIONS VALIDATION
+            // ====================================================================
+            Console.WriteLine("\n--------------------------------------------------------------------------------");
+            Console.WriteLine("PART 7: Payment Provider Gating & WebhookSecret Validation (HIGH-01)");
+            Console.WriteLine("--------------------------------------------------------------------------------");
+
+            {
+                IConfiguration BuildConfig(bool useSimulator, string? webhookSecret) =>
+                    new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["PaymentProvider:UseSimulator"] = useSimulator.ToString(),
+                            ["PaymentProvider:WebhookSecret"] = webhookSecret
+                        })
+                        .Build();
+
+                bool prodSimRejected = false;
+                try
+                {
+                    var sc = new ServiceCollection();
+                    sc.AddInfrastructure(BuildConfig(true, "valid-webhook-secret-at-least-16"), new TestHostEnv { EnvironmentName = Environments.Production });
+                }
+                catch (InvalidOperationException) { prodSimRejected = true; }
+
+                bool prodMissingProviderRejected = false;
+                try
+                {
+                    var sc = new ServiceCollection();
+                    sc.AddInfrastructure(BuildConfig(false, null), new TestHostEnv { EnvironmentName = Environments.Production });
+                }
+                catch (InvalidOperationException) { prodMissingProviderRejected = true; }
+
+                bool prodCustomAccepted = false;
+                try
+                {
+                    var sc = new ServiceCollection();
+                    sc.AddScoped<IPaymentProvider, StubRealPaymentProvider>();
+                    sc.AddInfrastructure(BuildConfig(false, null), new TestHostEnv { EnvironmentName = Environments.Production });
+                    using var sp = sc.BuildServiceProvider();
+                    prodCustomAccepted = sp.GetRequiredService<IPaymentProvider>() is StubRealPaymentProvider;
+                }
+                catch { prodCustomAccepted = false; }
+
+                bool devShortSecretRejected = false;
+                try
+                {
+                    var sc = new ServiceCollection();
+                    sc.AddInfrastructure(BuildConfig(true, "too-short"), new TestHostEnv { EnvironmentName = Environments.Development });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OptionsValidationException) { devShortSecretRejected = true; }
+
+                bool devValidSimResolved = false;
+                try
+                {
+                    var sc = new ServiceCollection();
+                    sc.AddInfrastructure(BuildConfig(true, "valid-dev-webhook-secret-16chars!"), new TestHostEnv { EnvironmentName = Environments.Development });
+                    using var sp = sc.BuildServiceProvider();
+                    devValidSimResolved = sp.GetRequiredService<IPaymentProvider>() is SimulatedPaymentProvider;
+                }
+                catch { devValidSimResolved = false; }
+
+                Assert(prodSimRejected &&
+                       prodMissingProviderRejected &&
+                       prodCustomAccepted &&
+                       devShortSecretRejected &&
+                       devValidSimResolved,
+                    "SEC-PAY-01: AddInfrastructure gates SimulatedPaymentProvider to Dev/Testing, enforces WebhookSecret, and fails fast without a real Production provider",
+                    $"prodSim={prodSimRejected}, prodNoProv={prodMissingProviderRejected}, prodCustom={prodCustomAccepted}, devShort={devShortSecretRejected}, devOk={devValidSimResolved}");
+            }
+
+            // ====================================================================
+            // 8. AUDIT STEP 5 REGRESSIONS: SEC-01, SEC-02, PERF-01, REL-01
+            // ====================================================================
+            Console.WriteLine("\n--------------------------------------------------------------------------------");
+            Console.WriteLine("PART 8: Step 5 Regressions (Concurrent Refund Lock, Dummy BCrypt, Pagination & /health)");
+            Console.WriteLine("--------------------------------------------------------------------------------");
+
+            {
+                var (secApp, secClient) = await IsolatedAuditInfrastructure.StartIsolatedApiHostAsync(
+                    factory,
+                    environmentName: "Development",
+                    enableRateLimiter: false);
+                try
+                {
+                    // REL-01: /health returns 200 Healthy anonymously when SQL Server is reachable
+                    using var healthResp = await secClient.GetAsync("/health");
+                    var healthBody = await healthResp.Content.ReadAsStringAsync();
+
+                    // SEC-02: Missing email login exercises DummyBcryptHash path cleanly (401 Unauthorized)
+                    using var missingLoginResp = await secClient.PostAsJsonAsync("/api/Auth/login", new LoginDto
+                    {
+                        Email = "nonexistent_timing_check@example.com",
+                        Password = "WrongPassword123!"
+                    });
+
+                    // SEC-01: Concurrent PaymentService.RefundAsync invokes provider EXACTLY ONCE (1x Updated, 1x ConflictException)
+                    var raceOrderId = await conn.ExecuteScalarAsync<long>("""
+                        INSERT INTO dbo.Orders (UserId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount, ShippingCost, TotalAmount, ShippingFullName, ShippingPhone, ShippingCity, ShippingStreet)
+                        OUTPUT INSERTED.OrderId
+                        VALUES (@Uid, 'Confirmed', 'Paid', 'Card', 99.00, 0, 0, 99.00, N'Cust', N'+20100', N'Cairo', N'St');
+                        """, new { Uid = cust1Id });
+                    var racePayId = await conn.ExecuteScalarAsync<long>("""
+                        INSERT INTO dbo.Payments (OrderId, Provider, ProviderReference, Amount, Status, PaidAt)
+                        OUTPUT INSERTED.PaymentId
+                        VALUES (@Oid, 'Simulator', N'SIM-CONC-REF-1', 99.00, 'Succeeded', SYSUTCDATETIME());
+                        """, new { Oid = raceOrderId });
+
+                    var countingProvider = new CountingRefundProvider(Options.Create(new SimulatedPaymentOptions
+                    {
+                        UseSimulator = true,
+                        WebhookSecret = IsolatedAuditInfrastructure.SimulatorWebhookSecret
+                    }));
+
+                    using var sp1 = secApp.Services.CreateScope();
+                    using var sp2 = secApp.Services.CreateScope();
+                    var pSvc1 = new PaymentService(
+                        sp1.ServiceProvider.GetRequiredService<IPaymentRepository>(),
+                        sp1.ServiceProvider.GetRequiredService<IOrderRepository>(),
+                        sp1.ServiceProvider.GetRequiredService<IPaymentStatusAuditRepository>(),
+                        countingProvider,
+                        sp1.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PaymentExpirationOptions>>());
+                    var pSvc2 = new PaymentService(
+                        sp2.ServiceProvider.GetRequiredService<IPaymentRepository>(),
+                        sp2.ServiceProvider.GetRequiredService<IOrderRepository>(),
+                        sp2.ServiceProvider.GetRequiredService<IPaymentStatusAuditRepository>(),
+                        countingProvider,
+                        sp2.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PaymentExpirationOptions>>());
+
+                    using var refGate = new ManualResetEventSlim(false);
+                    var rt1 = Task.Run<string>(async () =>
+                    {
+                        refGate.Wait();
+                        try { var r = await pSvc1.RefundAsync(racePayId, adminId, "Concurrent refund 1"); return r.ToString(); }
+                        catch (ConflictException) { return "Conflict"; }
+                    });
+                    var rt2 = Task.Run<string>(async () =>
+                    {
+                        refGate.Wait();
+                        try { var r = await pSvc2.RefundAsync(racePayId, adminId, "Concurrent refund 2"); return r.ToString(); }
+                        catch (ConflictException) { return "Conflict"; }
+                    });
+                    refGate.Set();
+                    var raceOutcomes = await Task.WhenAll(rt1, rt2);
+
+                    // PERF-01: Paginated endpoints return PagedResult and reject pageSize > 100 (400)
+                    using var ordersPagedResp = await secClient.SendAsync(Authed(HttpMethod.Get, "/api/Orders?pageNumber=1&pageSize=2", adminToken));
+                    var ordersPaged = await ordersPagedResp.Content.ReadFromJsonAsync<PagedResult<OrderDto>>(jsonOpts);
+                    using var myOrdersPagedResp = await secClient.SendAsync(Authed(HttpMethod.Get, "/api/Orders/my?pageNumber=1&pageSize=2", cust1Token));
+                    var myOrdersPaged = await myOrdersPagedResp.Content.ReadFromJsonAsync<PagedResult<OrderDto>>(jsonOpts);
+                    using var myOrdersBadPageResp = await secClient.SendAsync(Authed(HttpMethod.Get, "/api/Orders/my?pageSize=200", cust1Token));
+                    using var paysPagedResp = await secClient.SendAsync(Authed(HttpMethod.Get, "/api/Payments?pageNumber=1&pageSize=2", adminToken));
+                    var paysPaged = await paysPagedResp.Content.ReadFromJsonAsync<PagedResult<PaymentDto>>(jsonOpts);
+                    using var invPagedResp = await secClient.SendAsync(Authed(HttpMethod.Get, $"/api/inventory-transactions/product/{prodNormal!.ProductId}?pageNumber=1&pageSize=5", adminToken));
+                    var invPaged = await invPagedResp.Content.ReadFromJsonAsync<PagedResult<InventoryTransactionDto>>(jsonOpts);
+
+                    Assert(healthResp.StatusCode == HttpStatusCode.OK &&
+                           healthBody.Contains("Healthy", StringComparison.OrdinalIgnoreCase) &&
+                           missingLoginResp.StatusCode == HttpStatusCode.Unauthorized &&
+                           countingProvider.RefundCalls == 1 &&
+                           raceOutcomes.Count(o => o == "Updated") == 1 &&
+                           raceOutcomes.Count(o => o == "Conflict") == 1 &&
+                           ordersPagedResp.StatusCode == HttpStatusCode.OK &&
+                           ordersPaged!.Items.Count <= 2 &&
+                           ordersPaged.TotalCount >= 1 &&
+                           myOrdersPagedResp.StatusCode == HttpStatusCode.OK &&
+                           myOrdersPaged!.Items.Count <= 2 &&
+                           myOrdersBadPageResp.StatusCode == HttpStatusCode.BadRequest &&
+                           paysPagedResp.StatusCode == HttpStatusCode.OK &&
+                           paysPaged!.Items.Count <= 2 &&
+                           invPagedResp.StatusCode == HttpStatusCode.OK &&
+                           invPaged!.Items.Count >= 1,
+                        "STEP5-REG-01: Concurrent RefundAsync calls provider once (SEC-01), Dummy BCrypt login 401 (SEC-02), PagedResult bounds (PERF-01) & /health 200 (REL-01)",
+                        $"health={(int)healthResp.StatusCode}:{healthBody}, refundCalls={countingProvider.RefundCalls}, race={string.Join(",", raceOutcomes)}, ordBad={(int)myOrdersBadPageResp.StatusCode}");
+                }
+                finally
+                {
+                    secClient.Dispose();
+                    await secApp.DisposeAsync();
+                }
             }
         }
         catch (Exception ex)

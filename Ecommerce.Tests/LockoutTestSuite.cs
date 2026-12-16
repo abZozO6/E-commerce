@@ -551,31 +551,31 @@ internal static class LockoutTestSuite
         public int ResetCalls { get; private set; }
         public int RecordCalls { get; private set; }
 
-        public Task<User?> GetByEmailAsync(string email) => Task.FromResult(UserToReturn);
-        public Task<User?> GetByIdAsync(long userId) => Task.FromResult(UserToReturn);
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => Task.FromResult(UserToReturn);
+        public Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default) => Task.FromResult(UserToReturn);
 
-        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes)
+        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes, CancellationToken cancellationToken = default)
         {
             RecordCalls++;
             return Task.FromResult(RecordResult);
         }
 
-        public Task<bool> ResetLoginAttemptsAsync(long userId)
+        public Task<bool> ResetLoginAttemptsAsync(long userId, CancellationToken cancellationToken = default)
         {
             ResetCalls++;
             return Task.FromResult(ResetResult);
         }
 
-        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false) => throw new NotImplementedException();
-        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12) => throw new NotImplementedException();
-        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null) => throw new NotImplementedException();
-        public Task<long> CreateAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateProfileAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateRoleAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash) => throw new NotImplementedException();
-        public Task<bool> SoftDeleteAsync(long userId) => throw new NotImplementedException();
+        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateProfileAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateRoleAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SoftDeleteAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class LockingMidVerifyUserRepository : IUserRepository
@@ -589,26 +589,26 @@ internal static class LockoutTestSuite
             _onBeforeReset = onBeforeReset;
         }
 
-        public Task<User?> GetByIdAsync(long userId) => _inner.GetByIdAsync(userId);
-        public Task<User?> GetByEmailAsync(string email) => _inner.GetByEmailAsync(email);
-        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false) => _inner.GetAllAsync(includeDeleted);
-        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12) =>
-            _inner.GetPagedAsync(role, isActive, searchTerm, pageNumber, pageSize);
-        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null) => _inner.EmailExistsAsync(email, excludeUserId);
-        public Task<long> CreateAsync(User user) => _inner.CreateAsync(user);
-        public Task<bool> UpdateProfileAsync(User user) => _inner.UpdateProfileAsync(user);
-        public Task<bool> UpdateRoleAsync(long userId, string newRole) => _inner.UpdateRoleAsync(userId, newRole);
-        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive) => _inner.SetActiveStatusForAdminAsync(userId, isActive);
-        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole) => _inner.UpdateRoleForAdminAsync(userId, newRole);
-        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash) => _inner.UpdatePasswordAsync(userId, newPasswordHash);
-        public Task<bool> SoftDeleteAsync(long userId) => _inner.SoftDeleteAsync(userId);
-        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes) =>
-            _inner.RecordFailedLoginAttemptAsync(userId, maxAttempts, lockoutMinutes);
+        public Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default) => _inner.GetByIdAsync(userId, cancellationToken);
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => _inner.GetByEmailAsync(email, cancellationToken);
+        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false, CancellationToken cancellationToken = default) => _inner.GetAllAsync(includeDeleted, cancellationToken);
+        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) =>
+            _inner.GetPagedAsync(role, isActive, searchTerm, pageNumber, pageSize, cancellationToken);
+        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null, CancellationToken cancellationToken = default) => _inner.EmailExistsAsync(email, excludeUserId, cancellationToken);
+        public Task<long> CreateAsync(User user, CancellationToken cancellationToken = default) => _inner.CreateAsync(user, cancellationToken);
+        public Task<bool> UpdateProfileAsync(User user, CancellationToken cancellationToken = default) => _inner.UpdateProfileAsync(user, cancellationToken);
+        public Task<bool> UpdateRoleAsync(long userId, string newRole, CancellationToken cancellationToken = default) => _inner.UpdateRoleAsync(userId, newRole, cancellationToken);
+        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive, CancellationToken cancellationToken = default) => _inner.SetActiveStatusForAdminAsync(userId, isActive, cancellationToken);
+        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole, CancellationToken cancellationToken = default) => _inner.UpdateRoleForAdminAsync(userId, newRole, cancellationToken);
+        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash, CancellationToken cancellationToken = default) => _inner.UpdatePasswordAsync(userId, newPasswordHash, cancellationToken);
+        public Task<bool> SoftDeleteAsync(long userId, CancellationToken cancellationToken = default) => _inner.SoftDeleteAsync(userId, cancellationToken);
+        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes, CancellationToken cancellationToken = default) =>
+            _inner.RecordFailedLoginAttemptAsync(userId, maxAttempts, lockoutMinutes, cancellationToken);
 
-        public async Task<bool> ResetLoginAttemptsAsync(long userId)
+        public async Task<bool> ResetLoginAttemptsAsync(long userId, CancellationToken cancellationToken = default)
         {
             await _onBeforeReset();
-            return await _inner.ResetLoginAttemptsAsync(userId);
+            return await _inner.ResetLoginAttemptsAsync(userId, cancellationToken);
         }
     }
 }

@@ -17,5 +17,6 @@ namespace Ecommerce.Application_BAL_.DTOs.CartItems
         public string ProductName { get; set; } = string.Empty;
         public decimal UnitPrice { get; set; }
         public string? ImageUrl { get; set; }
+        public bool IsAvailable { get; set; }
     }
 }

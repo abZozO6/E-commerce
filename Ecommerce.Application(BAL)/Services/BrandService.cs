@@ -1,4 +1,9 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Brands;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Brands;
 using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
@@ -15,41 +20,41 @@ public class BrandService : IBrandService
         _brandRepository = brandRepository;
     }
 
-    public async Task<IEnumerable<BrandDto>> GetAllActiveAsync()
+    public async Task<IEnumerable<BrandDto>> GetAllActiveAsync(CancellationToken cancellationToken = default)
     {
-        var brands = await _brandRepository.GetAllActiveAsync();
+        var brands = await _brandRepository.GetAllActiveAsync(cancellationToken);
 
         return brands.Select(MapToDto);
     }
 
-    public async Task<IEnumerable<BrandDto>> GetAllAsync()
+    public async Task<IEnumerable<BrandDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var brands = await _brandRepository.GetAllAsync();
+        var brands = await _brandRepository.GetAllAsync(cancellationToken);
 
         return brands.Select(MapToDto);
     }
 
-    public async Task<BrandDto?> GetByIdAsync(long brandId)
+    public async Task<BrandDto?> GetByIdAsync(long brandId, CancellationToken cancellationToken = default)
     {
         if (brandId <= 0)
             throw new ArgumentException("Invalid brand ID.");
 
-        var brand = await _brandRepository.GetByIdAsync(brandId);
+        var brand = await _brandRepository.GetByIdAsync(brandId, cancellationToken);
 
         return brand is null ? null : MapToDto(brand);
     }
 
-    public async Task<BrandDto?> GetBySlugAsync(string slug)
+    public async Task<BrandDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(slug))
             throw new ArgumentException("Slug is required.");
 
-        var brand = await _brandRepository.GetBySlugAsync(slug.Trim());
+        var brand = await _brandRepository.GetBySlugAsync(slug.Trim(), cancellationToken);
 
         return brand is null ? null : MapToDto(brand);
     }
 
-    public async Task<BrandDto> CreateAsync(CreateBrandDto dto)
+    public async Task<BrandDto> CreateAsync(CreateBrandDto dto, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dto);
 
@@ -61,12 +66,10 @@ public class BrandService : IBrandService
 
         string? logoUrl = ValidateAndNormalizeLogoUrl(dto.LogoUrl);
 
-        bool alreadyExists =
-            await _brandRepository.ExistsByNameOrSlugAsync(name, slug);
+        bool alreadyExists = await _brandRepository.ExistsByNameOrSlugAsync(name, slug, cancellationToken: cancellationToken);
 
         if (alreadyExists)
-            throw new InvalidOperationException(
-                "A brand with the same name or slug already exists.");
+            throw new InvalidOperationException("A brand with the same name or slug already exists.");
 
         var brand = new Brand
         {
@@ -77,18 +80,20 @@ public class BrandService : IBrandService
             IsDeleted = false
         };
 
-        long brandId = await _brandRepository.CreateAsync(brand);
+        long brandId = await _brandRepository.CreateAsync(brand, cancellationToken);
 
-        var createdBrand = await _brandRepository.GetByIdAsync(brandId);
+        var createdBrand = await _brandRepository.GetByIdAsync(brandId, cancellationToken);
 
         if (createdBrand is null)
-            throw new InvalidOperationException(
-                "Brand was created but could not be retrieved.");
+            throw new InvalidOperationException("Brand was created but could not be retrieved.");
 
         return MapToDto(createdBrand);
     }
 
-    public async Task<bool> UpdateAsync(long brandId, UpdateBrandDto dto)
+    public async Task<bool> UpdateAsync(
+        long brandId,
+        UpdateBrandDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (brandId <= 0)
             throw new ArgumentException("Invalid brand ID.");
@@ -98,37 +103,35 @@ public class BrandService : IBrandService
         string name = ValidateAndNormalizeName(dto.Name);
         string? logoUrl = ValidateAndNormalizeLogoUrl(dto.LogoUrl);
 
-        var existingBrand = await _brandRepository.GetByIdAsync(brandId);
+        var existingBrand = await _brandRepository.GetByIdAsync(brandId, cancellationToken);
 
         if (existingBrand is null)
             return false;
 
-        // Preserve the existing slug to avoid breaking indexed URLs.
         string slug = existingBrand.Slug;
 
-        bool alreadyExists =
-            await _brandRepository.ExistsByNameOrSlugAsync(
-                name,
-                slug,
-                brandId);
+        bool alreadyExists = await _brandRepository.ExistsByNameOrSlugAsync(
+            name,
+            slug,
+            brandId,
+            cancellationToken);
 
         if (alreadyExists)
-            throw new InvalidOperationException(
-                "Another brand with the same name or slug already exists.");
+            throw new InvalidOperationException("Another brand with the same name or slug already exists.");
 
         existingBrand.Name = name;
         existingBrand.LogoUrl = logoUrl;
         existingBrand.IsActive = dto.IsActive;
 
-        return await _brandRepository.UpdateAsync(existingBrand);
+        return await _brandRepository.UpdateAsync(existingBrand, cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(long brandId)
+    public async Task<bool> DeleteAsync(long brandId, CancellationToken cancellationToken = default)
     {
         if (brandId <= 0)
             throw new ArgumentException("Invalid brand ID.");
 
-        return await _brandRepository.DeleteAsync(brandId);
+        return await _brandRepository.DeleteAsync(brandId, cancellationToken);
     }
 
     private static string ValidateAndNormalizeName(string name)
@@ -149,12 +152,7 @@ public class BrandService : IBrandService
         if (string.IsNullOrWhiteSpace(logoUrl))
             return null;
 
-        logoUrl = logoUrl.Trim();
-
-        if (logoUrl.Length > 1000)
-            throw new ArgumentException("Logo URL cannot exceed 1000 characters.");
-
-        return logoUrl;
+        return UrlValidationHelper.ValidateAbsoluteHttpUrl(logoUrl, "Logo URL");
     }
 
     private static BrandDto MapToDto(Brand brand)

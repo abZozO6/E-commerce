@@ -1,4 +1,11 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Inventory;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Common;
+using Ecommerce.Application_BAL_.DTOs.Inventory;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Interfaces;
 
@@ -13,14 +20,13 @@ public class InventoryTransactionService : IInventoryTransactionService
         _repository = repository;
     }
 
-    /// <summary>
-    /// Retrieves an inventory transaction by its ID.
-    /// </summary>
-    public async Task<InventoryTransactionDto?> GetByIdAsync(long transactionId)
+    public async Task<InventoryTransactionDto?> GetByIdAsync(
+        long transactionId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(transactionId, nameof(transactionId));
 
-        var transaction = await _repository.GetByIdAsync(transactionId);
+        var transaction = await _repository.GetByIdAsync(transactionId, cancellationToken);
 
         if (transaction is null)
             return null;
@@ -28,26 +34,38 @@ public class InventoryTransactionService : IInventoryTransactionService
         return MapToDto(transaction);
     }
 
-    /// <summary>
-    /// Retrieves all inventory transactions for a specific product.
-    /// </summary>
-    public async Task<IEnumerable<InventoryTransactionDto>> GetByProductIdAsync(long productId)
+    public async Task<IEnumerable<InventoryTransactionDto>> GetByProductIdAsync(
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(productId, nameof(productId));
 
-        var transactions = await _repository.GetByProductIdAsync(productId);
+        var transactions = await _repository.GetByProductIdAsync(productId, cancellationToken);
 
         return transactions.Select(MapToDto).ToList();
     }
 
-    /// <summary>
-    /// Retrieves all inventory transactions associated with an order.
-    /// </summary>
-    public async Task<IEnumerable<InventoryTransactionDto>> GetByOrderIdAsync(long orderId)
+    public async Task<PagedResult<InventoryTransactionDto>> GetPagedByProductIdAsync(
+        long productId,
+        int pageNumber = PaginationHelper.DefaultPageNumber,
+        int pageSize = PaginationHelper.DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateId(productId, nameof(productId));
+        PaginationHelper.Validate(pageNumber, pageSize);
+
+        var (items, totalCount) = await _repository.GetPagedByProductIdAsync(
+            productId, pageNumber, pageSize, cancellationToken);
+        return PaginationHelper.ToPagedResult(items.Select(MapToDto).ToList(), totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<IEnumerable<InventoryTransactionDto>> GetByOrderIdAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
 
-        var transactions = await _repository.GetByOrderIdAsync(orderId);
+        var transactions = await _repository.GetByOrderIdAsync(orderId, cancellationToken);
 
         return transactions.Select(MapToDto).ToList();
     }

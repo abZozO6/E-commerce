@@ -84,7 +84,14 @@ sealed class FakeHostEnvironment : IHostEnvironment
 
 sealed class SpyPaymentProvider : IPaymentProvider
 {
-    private readonly SimulatedPaymentProvider _inner = new();
+    public const string TestWebhookSecret = "legacy-test-webhook-secret-32chars!!";
+
+    private readonly SimulatedPaymentProvider _inner = new(
+        Options.Create(new SimulatedPaymentOptions
+        {
+            UseSimulator = true,
+            WebhookSecret = TestWebhookSecret
+        }));
     public int CreateSessionCallCount { get; private set; }
     public string ProviderName => _inner.ProviderName;
 
@@ -241,7 +248,9 @@ class Program
                 { "PaymentExpiration:WalletMinutes", "15" },
                 { "PaymentExpiration:BankTransferHours", "24" },
                 { "PaymentExpiration:ScanIntervalSeconds", "30" },
-                { "PaymentExpiration:BatchSize", "100" }
+                { "PaymentExpiration:BatchSize", "100" },
+                { "PaymentProvider:UseSimulator", "true" },
+                { "PaymentProvider:WebhookSecret", SpyPaymentProvider.TestWebhookSecret }
             };
 
             var configuration = new ConfigurationBuilder()
@@ -253,7 +262,7 @@ class Program
             var services = new ServiceCollection();
             services.AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning));
             services.AddSingleton<IConfiguration>(configuration);
-            services.AddInfrastructure();
+            services.AddInfrastructure(configuration, new FakeHostEnvironment { EnvironmentName = Environments.Development });
             services.AddApplication(configuration);
             // Replace IPaymentProvider with spy decorator wrapping SimulatedPaymentProvider
             services.AddSingleton<IPaymentProvider>(spyProvider);
@@ -618,7 +627,11 @@ class Program
             {
                 var orderId = await CreateTestOrderAsync("Pending", "Pending", 200.00m);
                 var paymentId = await paymentRepo.CreateAsync(new Payment { OrderId = orderId, Provider = "Simulator", Amount = 200.00m });
-                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(paymentId, "Succeeded", "SIM-W01-" + Guid.NewGuid().ToString("N")[..6]);
+                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(
+                    paymentId,
+                    "Succeeded",
+                    SpyPaymentProvider.TestWebhookSecret,
+                    "SIM-W01-" + Guid.NewGuid().ToString("N")[..6]);
                 var ok = await paymentService.ProcessWebhookAsync(payload, sig);
                 var p = await paymentRepo.GetByIdAsync(paymentId);
                 Assert(ok && p?.Status == "Succeeded", "W01: Valid webhook + HMAC succeeds");
@@ -626,7 +639,7 @@ class Program
             {
                 var orderId = await CreateTestOrderAsync("Pending", "Pending", 210.00m);
                 var paymentId = await paymentRepo.CreateAsync(new Payment { OrderId = orderId, Provider = "Simulator", Amount = 210.00m });
-                var (payload, _) = SimulatedPaymentProvider.BuildWebhookPayload(paymentId, "Succeeded");
+                var (payload, _) = SimulatedPaymentProvider.BuildWebhookPayload(paymentId, "Succeeded", SpyPaymentProvider.TestWebhookSecret);
                 bool rejected = false;
                 try { await paymentService.ProcessWebhookAsync(payload, "sha256=0000000000000000000000000000000000000000000000000000000000000000"); }
                 catch (UnauthorizedAccessException) { rejected = true; }
@@ -639,7 +652,7 @@ class Program
                 Assert(rejected, "W03: Missing signature header rejected");
             }
             {
-                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(999999999L, "Succeeded");
+                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(999999999L, "Succeeded", SpyPaymentProvider.TestWebhookSecret);
                 var ok = await paymentService.ProcessWebhookAsync(payload, sig);
                 Assert(!ok, "W04: Webhook for non-existent payment returns false safely");
             }
@@ -1106,7 +1119,11 @@ class Program
                 var cancelledOnline = await CreateTestOrderAsync("Pending", "Pending", 100.00m, paymentMethod: "Card");
                 var pOnline = await paymentRepo.CreateAsync(new Payment { OrderId = cancelledOnline, Provider = "Simulator", Amount = 100.00m });
                 await orderService.CancelMyOrderAsync(cancelledOnline, customerUserId);
-                var (pLoad, pSig) = SimulatedPaymentProvider.BuildWebhookPayload(pOnline, "Succeeded", "LATE-TXN-" + Guid.NewGuid().ToString("N")[..6]);
+                var (pLoad, pSig) = SimulatedPaymentProvider.BuildWebhookPayload(
+                    pOnline,
+                    "Succeeded",
+                    SpyPaymentProvider.TestWebhookSecret,
+                    "LATE-TXN-" + Guid.NewGuid().ToString("N")[..6]);
                 bool lateWebhookRejected = false;
                 try { await paymentService.ProcessWebhookAsync(pLoad, pSig); }
                 catch (InvalidOperationException) { lateWebhookRejected = true; }
@@ -1115,7 +1132,7 @@ class Program
                 // Online webhook cannot settle COD payment
                 var codOrder = await CreateTestOrderAsync("Pending", "Pending", 100.00m, paymentMethod: "CashOnDelivery");
                 var pCodId = await paymentRepo.CreateAsync(new Payment { OrderId = codOrder, Provider = "CashOnDelivery", Amount = 100.00m });
-                var (codLoad, codSig) = SimulatedPaymentProvider.BuildWebhookPayload(pCodId, "Succeeded");
+                var (codLoad, codSig) = SimulatedPaymentProvider.BuildWebhookPayload(pCodId, "Succeeded", SpyPaymentProvider.TestWebhookSecret);
                 bool codWebhookRejected = false;
                 try { await paymentService.ProcessWebhookAsync(codLoad, codSig); }
                 catch (InvalidOperationException) { codWebhookRejected = true; }
@@ -1149,7 +1166,11 @@ class Program
                 var init = await paymentService.InitiatePaymentAsync(orderId, customerUserId, new CreatePaymentDto { Provider = "Simulator" });
                 await connection.ExecuteAsync("UPDATE dbo.Payments SET ExpiresAt = DATEADD(SECOND, -5, SYSUTCDATETIME()) WHERE PaymentId = @PaymentId;", new { init.PaymentId });
 
-                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(init.PaymentId, "Succeeded", "CONC02-" + Guid.NewGuid().ToString("N")[..6]);
+                var (payload, sig) = SimulatedPaymentProvider.BuildWebhookPayload(
+                    init.PaymentId,
+                    "Succeeded",
+                    SpyPaymentProvider.TestWebhookSecret,
+                    "CONC02-" + Guid.NewGuid().ToString("N")[..6]);
 
                 var expireTask = Task.Run(() => expirationService.ProcessExpiredPaymentsAsync());
                 var webhookTask = Task.Run(async () =>
@@ -1192,7 +1213,7 @@ class Program
                 var cancelTask = Task.Run(() => orderService.CancelMyOrderAsync(orderId, customerUserId));
                 var collectTask = Task.Run(() => paymentService.CollectCodPaymentAsync(orderId, adminUserId, new CollectCodPaymentDto { Reason = "Concurrent collect" }));
 
-                var cancelWon = await cancelTask;
+                var cancelRes = await cancelTask;
                 var collectRes = await collectTask;
 
                 var finalOrder = await orderRepo.GetByIdAsync(orderId);
@@ -1200,8 +1221,8 @@ class Program
                 var stockFinal = await connection.ExecuteScalarAsync<int>("SELECT StockQuantity FROM dbo.Products WHERE ProductId = @ProductId;", new { ProductId = prodId });
 
                 bool consistentOutcome =
-                    (cancelWon && collectRes == PaymentStatusUpdateResult.InvalidState && finalOrder?.Status == "Cancelled" && finalPayment.Status == "Cancelled" && stockFinal == 10) ||
-                    (!cancelWon && collectRes == PaymentStatusUpdateResult.Updated && finalOrder?.Status == "Pending" && finalOrder.PaymentStatus == "Paid" && finalPayment.Status == "Succeeded" && stockFinal == 8);
+                    (cancelRes == OrderCancellationResult.Cancelled && collectRes == PaymentStatusUpdateResult.InvalidState && finalOrder?.Status == "Cancelled" && finalPayment.Status == "Cancelled" && stockFinal == 10) ||
+                    (cancelRes == OrderCancellationResult.NotCancellable && collectRes == PaymentStatusUpdateResult.Updated && finalOrder?.Status == "Pending" && finalOrder.PaymentStatus == "Paid" && finalPayment.Status == "Succeeded" && stockFinal == 8);
 
                 Assert(consistentOutcome,
                     $"CONC04: Customer cancel vs COD collection serialized safely (Order={finalOrder?.Status}/{finalOrder?.PaymentStatus}, Stock={stockFinal})");
@@ -1243,6 +1264,8 @@ class Program
             apiBuilder.Configuration["JwtSettings:Issuer"] = "TestIssuer";
             apiBuilder.Configuration["JwtSettings:Audience"] = "TestAudience";
             apiBuilder.Configuration["JwtSettings:ExpirationMinutes"] = "60";
+            apiBuilder.Configuration["PaymentProvider:UseSimulator"] = "true";
+            apiBuilder.Configuration["PaymentProvider:WebhookSecret"] = SpyPaymentProvider.TestWebhookSecret;
 
             apiBuilder.Services.AddControllers().AddApplicationPart(typeof(OrdersController).Assembly);
             apiBuilder.Services.AddProblemDetails();
@@ -1253,7 +1276,7 @@ class Program
                 options.AddPolicy("Register", _ => RateLimitPartition.GetNoLimiter("none"));
             });
             apiBuilder.Services.AddApplication(apiBuilder.Configuration);
-            apiBuilder.Services.AddInfrastructure();
+            apiBuilder.Services.AddInfrastructure(apiBuilder.Configuration, apiBuilder.Environment);
             apiBuilder.Services.AddSingleton<IPaymentProvider>(spyProvider);
 
             var testJwtSigningKey = new SymmetricSecurityKey(

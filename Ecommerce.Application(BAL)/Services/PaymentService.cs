@@ -1,4 +1,11 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Payments;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Common;
+using Ecommerce.Application_BAL_.DTOs.Payments;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
@@ -46,17 +53,18 @@ public class PaymentService : IPaymentService
 
     public async Task<PaymentDto?> GetMyPaymentByIdAsync(
         long paymentId,
-        long userId)
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(paymentId, nameof(paymentId));
         ValidateId(userId, nameof(userId));
 
-        var payment = await _paymentRepository.GetByIdAsync(paymentId);
+        var payment = await _paymentRepository.GetByIdAsync(paymentId, cancellationToken);
 
         if (payment is null)
             return null;
 
-        var order = await _orderRepository.GetByIdAsync(payment.OrderId);
+        var order = await _orderRepository.GetByIdAsync(payment.OrderId, cancellationToken);
 
         if (order is null || order.UserId != userId)
             return null;
@@ -66,44 +74,63 @@ public class PaymentService : IPaymentService
 
     public async Task<IEnumerable<PaymentDto>> GetMyPaymentsByOrderIdAsync(
         long orderId,
-        long userId)
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(userId, nameof(userId));
 
-        var order = await _orderRepository.GetByIdAsync(orderId);
+        var order = await _orderRepository.GetByIdAsync(orderId, cancellationToken);
 
         if (order is null || order.UserId != userId)
-            return Enumerable.Empty<PaymentDto>();
+            throw new KeyNotFoundException($"Order with ID {orderId} was not found.");
 
-        var payments = await _paymentRepository.GetByOrderIdAsync(orderId);
+        var payments = await _paymentRepository.GetByOrderIdAsync(orderId, cancellationToken);
 
         return payments.Select(MapToDto);
     }
 
-    public async Task<IEnumerable<PaymentDto>> GetAllAsync(string? status = null)
+    public async Task<IEnumerable<PaymentDto>> GetAllAsync(
+        string? status = null,
+        CancellationToken cancellationToken = default)
     {
-        var payments = await _paymentRepository.GetAllAsync(status);
+        var payments = await _paymentRepository.GetAllAsync(status, cancellationToken);
         return payments.Select(MapToDto);
+    }
+
+    public async Task<PagedResult<PaymentDto>> GetPagedAsync(
+        string? status = null,
+        int pageNumber = PaginationHelper.DefaultPageNumber,
+        int pageSize = PaginationHelper.DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        PaginationHelper.Validate(pageNumber, pageSize);
+
+        var (items, totalCount) = await _paymentRepository.GetPagedAsync(
+            status, pageNumber, pageSize, cancellationToken);
+        return PaginationHelper.ToPagedResult(items.Select(MapToDto).ToList(), totalCount, pageNumber, pageSize);
     }
 
     public Task<InitiatePaymentResult> InitiatePaymentAsync(
         long orderId,
         long userId,
-        CreatePaymentDto dto) =>
-        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: false);
+        CreatePaymentDto dto,
+        CancellationToken cancellationToken = default) =>
+        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: false, cancellationToken);
 
     public Task<InitiatePaymentResult> RetryPaymentAsync(
         long orderId,
         long userId,
-        CreatePaymentDto dto) =>
-        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: true);
+        CreatePaymentDto dto,
+        CancellationToken cancellationToken = default) =>
+        CreateOnlinePaymentAttemptAsync(orderId, userId, dto, isRetry: true, cancellationToken);
 
     private async Task<InitiatePaymentResult> CreateOnlinePaymentAttemptAsync(
         long orderId,
         long userId,
         CreatePaymentDto dto,
-        bool isRetry)
+        bool isRetry,
+        CancellationToken cancellationToken)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(userId, nameof(userId));
@@ -118,47 +145,41 @@ public class PaymentService : IPaymentService
         if (provider.Length > 50)
             throw new ArgumentException("Payment provider cannot exceed 50 characters.");
 
-        var order = await _orderRepository.GetByIdAsync(orderId);
+        var order = await _orderRepository.GetByIdAsync(orderId, cancellationToken);
 
         if (order is null)
             throw new NotFoundException($"Order {orderId} was not found.");
 
         if (order.UserId != userId)
-            throw new ForbiddenException(
-                "You are not allowed to pay for this order.");
+            throw new ForbiddenException("You are not allowed to pay for this order.");
 
         if (string.Equals(order.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
-            throw new ConflictException(
-                "Cannot pay for a cancelled order.");
+            throw new ConflictException("Cannot pay for a cancelled order.");
 
         if (string.Equals(order.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
-            throw new ConflictException(
-                "This order has already been paid.");
+            throw new ConflictException("This order has already been paid.");
 
         if (string.Equals(order.PaymentStatus, "Refunded", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(order.PaymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase))
-            throw new ConflictException(
-                "This order has already been refunded.");
+            throw new ConflictException("This order has already been refunded.");
 
         if (Order.IsCashOnDelivery(order.PaymentMethod))
-            throw new ConflictException(
-                "Online payment cannot be initiated for a Cash on Delivery order.");
+            throw new ConflictException("Online payment cannot be initiated for a Cash on Delivery order.");
 
         if (!IsProviderCompatible(order.PaymentMethod, provider))
             throw new ConflictException(
                 $"Payment provider '{provider}' is not compatible with order payment method '{order.PaymentMethod}'.");
 
         if (order.TotalAmount <= 0)
-            throw new ValidationException(
-                "Order amount must be greater than zero.");
+            throw new ValidationException("Order amount must be greater than zero.");
 
         var expiresAtUtc = _expirationOptions.CalculateExpiresAtUtc(order.PaymentMethod, DateTime.UtcNow);
 
-        // Create a provider session before inserting the payment record.
         var session = await _paymentProvider.CreateSessionAsync(
             orderId,
             order.TotalAmount,
-            currency: "USD");
+            currency: "USD",
+            cancellationToken: cancellationToken);
 
         if (!session.Success)
         {
@@ -185,8 +206,8 @@ public class PaymentService : IPaymentService
         };
 
         var paymentId = isRetry
-            ? await _paymentRepository.CreateRetryAsync(payment)
-            : await _paymentRepository.CreateAsync(payment);
+            ? await _paymentRepository.CreateRetryAsync(payment, cancellationToken)
+            : await _paymentRepository.CreateAsync(payment, cancellationToken);
 
         _logger.LogInformation(
             "{Action} payment attempt {PaymentId} for order {OrderId} (Method={PaymentMethod}, Provider={Provider}, ExpiresAtUtc={ExpiresAtUtc}).",
@@ -221,15 +242,11 @@ public class PaymentService : IPaymentService
                allowed.Contains(requestedProvider);
     }
 
-    /// <summary>
-    /// Internal/webhook-only handler to apply a provider payment outcome.
-    /// Must only be called after cryptographic webhook signature verification at the API layer
-    /// (signature verification middleware/endpoint is not yet implemented).
-    /// </summary>
     public async Task<bool> HandleVerifiedCallbackAsync(
         long paymentId,
         string newStatus,
-        string? transactionReference = null)
+        string? transactionReference = null,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(paymentId, nameof(paymentId));
 
@@ -245,9 +262,7 @@ public class PaymentService : IPaymentService
         };
 
         var normalizedStatus = allowedCallbackStatuses.FirstOrDefault(
-            status => status.Equals(
-                newStatus.Trim(),
-                StringComparison.OrdinalIgnoreCase));
+            status => status.Equals(newStatus.Trim(), StringComparison.OrdinalIgnoreCase));
 
         if (normalizedStatus is null)
             throw new ArgumentException("Invalid payment status.");
@@ -255,13 +270,21 @@ public class PaymentService : IPaymentService
         return await _paymentRepository.UpdateStatusAsync(
             paymentId,
             normalizedStatus,
-            transactionReference);
+            transactionReference,
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Verifies provider signature and processes an inbound webhook notification.
-    /// </summary>
-    public async Task<bool> ProcessWebhookAsync(string payload, string signature)
+    public Task<bool> ProcessWebhookAsync(
+        string payload,
+        string signature,
+        CancellationToken cancellationToken = default) =>
+        ProcessWebhookAsync(payload, signature, timestampHeader: null, cancellationToken);
+
+    public async Task<bool> ProcessWebhookAsync(
+        string payload,
+        string signature,
+        string? timestampHeader,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(payload))
             throw new ArgumentException("Webhook payload cannot be empty.");
@@ -269,7 +292,11 @@ public class PaymentService : IPaymentService
         if (string.IsNullOrWhiteSpace(signature))
             throw new ArgumentException("Webhook signature header is required.");
 
-        var verification = await _paymentProvider.VerifyNotificationAsync(payload, signature);
+        var verification = await _paymentProvider.VerifyNotificationAsync(
+            payload,
+            signature,
+            timestampHeader,
+            cancellationToken);
 
         if (!verification.IsVerified)
             throw new UnauthorizedException(
@@ -282,10 +309,14 @@ public class PaymentService : IPaymentService
         }
         else if (!string.IsNullOrWhiteSpace(verification.ProviderReference))
         {
-            var payment = await _paymentRepository.GetByTransactionReferenceAsync(verification.ProviderReference);
+            var payment = await _paymentRepository.GetByTransactionReferenceAsync(
+                verification.ProviderReference,
+                cancellationToken);
+
             if (payment is null)
                 throw new KeyNotFoundException(
                     $"Payment not found for provider reference '{verification.ProviderReference}'.");
+
             paymentId = payment.PaymentId;
         }
         else
@@ -299,17 +330,15 @@ public class PaymentService : IPaymentService
         return await HandleVerifiedCallbackAsync(
             paymentId,
             verification.Status,
-            verification.ProviderReference);
+            verification.ProviderReference,
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Admin-only: validates inputs, then delegates to the repository to update the
-    /// payment status and insert an audit record — both atomically in one transaction.
-    /// </summary>
     public async Task<PaymentStatusUpdateResult> AdminUpdateStatusAsync(
         long paymentId,
         long adminUserId,
-        AdminUpdatePaymentStatusDto dto)
+        AdminUpdatePaymentStatusDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(paymentId, nameof(paymentId));
         ValidateId(adminUserId, nameof(adminUserId));
@@ -326,8 +355,6 @@ public class PaymentService : IPaymentService
         if (reason.Length > 500)
             throw new ArgumentException("Reason cannot exceed 500 characters.");
 
-        // Validate against the known statuses. Pending is excluded — no manual
-        // transition back to Pending is meaningful.
         var allowedAdminStatuses = new[] { "Succeeded", "Failed", "Cancelled", "Refunded" };
 
         var normalizedStatus = allowedAdminStatuses.FirstOrDefault(
@@ -342,7 +369,8 @@ public class PaymentService : IPaymentService
             normalizedStatus,
             dto.TransactionReference,
             adminUserId,
-            reason);
+            reason,
+            cancellationToken);
 
         _logger.LogInformation(
             "Admin {AdminUserId} executed status update on payment {PaymentId} to {NewStatus}. Result={Result}.",
@@ -354,13 +382,11 @@ public class PaymentService : IPaymentService
         return result;
     }
 
-    /// <summary>
-    /// Admin-only: atomically collects Cash on Delivery payment for an eligible order.
-    /// </summary>
     public async Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(
         long orderId,
         long adminUserId,
-        CollectCodPaymentDto dto)
+        CollectCodPaymentDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(orderId, nameof(orderId));
         ValidateId(adminUserId, nameof(adminUserId));
@@ -377,7 +403,8 @@ public class PaymentService : IPaymentService
             orderId,
             adminUserId,
             reason,
-            dto.CollectionReference);
+            dto.CollectionReference,
+            cancellationToken);
 
         switch (result)
         {
@@ -408,14 +435,11 @@ public class PaymentService : IPaymentService
         return result;
     }
 
-    /// <summary>
-    /// Admin-only: initiates a full refund via the payment provider, then records
-    /// the state change and audit log entry atomically.
-    /// </summary>
     public async Task<PaymentStatusUpdateResult> RefundAsync(
         long paymentId,
         long adminUserId,
-        string reason)
+        string reason,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(paymentId, nameof(paymentId));
         ValidateId(adminUserId, nameof(adminUserId));
@@ -427,57 +451,67 @@ public class PaymentService : IPaymentService
         if (reason.Length > 500)
             throw new ArgumentException("Reason cannot exceed 500 characters.");
 
-        var payment = await _paymentRepository.GetByIdAsync(paymentId);
-
-        if (payment is null)
-            return PaymentStatusUpdateResult.NotFound;
-
-        if (!string.Equals(payment.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
-            throw new ConflictException(
-                $"Only Succeeded payments can be refunded. Current status: '{payment.Status}'.");
-
-        if (string.IsNullOrWhiteSpace(payment.ProviderReference))
-            throw new ConflictException(
-                "Payment has no provider reference. Cannot issue a refund.");
-
-        // Call the provider first. If this fails, nothing is committed to the DB.
-        var refundResult = await _paymentProvider.RefundAsync(
-            payment.ProviderReference,
-            payment.Amount);
-
-        if (!refundResult.Success)
-        {
-            _logger.LogError(
-                "Payment provider refused refund for payment {PaymentId}. Provider error: {ProviderError}",
-                paymentId,
-                refundResult.ErrorMessage);
-
-            throw new PaymentProviderException(
-                "Payment provider refused the refund.",
-                refundResult.ErrorMessage);
-        }
-
-        // Record the state change atomically with the audit log entry.
-        var refundReason = string.IsNullOrWhiteSpace(refundResult.RefundReference)
-            ? reason
-            : $"{reason} [Provider refund ref: {refundResult.RefundReference}]";
-
-        return await _paymentRepository.AdminUpdateStatusAsync(
+        return await _paymentRepository.ExecuteWithRefundLockAsync(
             paymentId,
-            newStatus: "Refunded",
-            transactionReference: null,
-            adminUserId,
-            refundReason);
+            async ct =>
+            {
+                var payment = await _paymentRepository.GetByIdAsync(paymentId, ct);
+
+                if (payment is null)
+                    return PaymentStatusUpdateResult.NotFound;
+
+                if (!string.Equals(payment.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                    throw new ConflictException(
+                        $"Only Succeeded payments can be refunded. Current status: '{payment.Status}'.");
+
+                if (string.IsNullOrWhiteSpace(payment.ProviderReference))
+                    throw new ConflictException(
+                        "Payment has no provider reference. Cannot issue a refund.");
+
+                var refundResult = await _paymentProvider.RefundAsync(
+                    payment.ProviderReference,
+                    payment.Amount,
+                    ct);
+
+                if (!refundResult.Success)
+                {
+                    _logger.LogError(
+                        "Payment provider refused refund for payment {PaymentId}. Provider error: {ProviderError}",
+                        paymentId,
+                        refundResult.ErrorMessage);
+
+                    throw new PaymentProviderException(
+                        "Payment provider refused the refund.",
+                        refundResult.ErrorMessage);
+                }
+
+                var refundReason = string.IsNullOrWhiteSpace(refundResult.RefundReference)
+                    ? reason
+                    : $"{reason} [Provider refund ref: {refundResult.RefundReference}]";
+
+                return await _paymentRepository.AdminUpdateStatusAsync(
+                    paymentId,
+                    newStatus: "Refunded",
+                    transactionReference: null,
+                    adminUserId,
+                    refundReason,
+                    ct);
+            },
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Admin-only: returns audit log records for a payment, ordered newest first.
-    /// </summary>
-    public async Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(long paymentId)
+    public async Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(
+        long paymentId,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(paymentId, nameof(paymentId));
 
-        var logs = await _auditRepository.GetByPaymentIdAsync(paymentId);
+        var payment = await _paymentRepository.GetByIdAsync(paymentId, cancellationToken);
+
+        if (payment is null)
+            throw new KeyNotFoundException($"Payment with ID {paymentId} was not found.");
+
+        var logs = await _auditRepository.GetByPaymentIdAsync(paymentId, cancellationToken);
         return logs.Select(MapAuditToDto);
     }
 
@@ -501,21 +535,20 @@ public class PaymentService : IPaymentService
     {
         return new PaymentStatusAuditLogDto
         {
-            AuditLogId           = log.AuditLogId,
-            PaymentId            = log.PaymentId,
-            AdminUserId          = log.AdminUserId,
-            OldStatus            = log.OldStatus,
-            NewStatus            = log.NewStatus,
+            AuditLogId = log.AuditLogId,
+            PaymentId = log.PaymentId,
+            AdminUserId = log.AdminUserId,
+            OldStatus = log.OldStatus,
+            NewStatus = log.NewStatus,
             TransactionReference = log.TransactionReference,
-            Reason               = log.Reason,
-            ChangedAt            = log.ChangedAt
+            Reason = log.Reason,
+            ChangedAt = log.ChangedAt
         };
     }
 
     private static void ValidateId(long id, string parameterName)
     {
         if (id <= 0)
-            throw new ArgumentException(
-                $"{parameterName} must be greater than zero.");
+            throw new ArgumentException($"{parameterName} must be greater than zero.");
     }
 }

@@ -26,12 +26,12 @@ public class UsersController : ControllerBase
     [HttpGet("me")]
     [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<UserProfileDto>> GetMe()
+    public async Task<ActionResult<UserProfileDto>> GetMe(CancellationToken cancellationToken = default)
     {
         if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var profile = await _userService.GetMyProfileAsync(userId);
+        var profile = await _userService.GetMyProfileAsync(userId, cancellationToken);
         return Ok(profile);
     }
 
@@ -43,12 +43,14 @@ public class UsersController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<UserProfileDto>> UpdateMe(UpdateUserProfileDto dto)
+    public async Task<ActionResult<UserProfileDto>> UpdateMe(
+        UpdateUserProfileDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var updated = await _userService.UpdateMyProfileAsync(userId, dto);
+        var updated = await _userService.UpdateMyProfileAsync(userId, dto, cancellationToken);
         return Ok(updated);
     }
 
@@ -59,12 +61,14 @@ public class UsersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> ChangeMyPassword(ChangePasswordDto dto)
+    public async Task<IActionResult> ChangeMyPassword(
+        ChangePasswordDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        await _userService.ChangeMyPasswordAsync(userId, dto);
+        await _userService.ChangeMyPasswordAsync(userId, dto, cancellationToken);
         return NoContent();
     }
 
@@ -82,14 +86,16 @@ public class UsersController : ControllerBase
         [FromQuery] bool? isActive = null,
         [FromQuery] string? searchTerm = null,
         [FromQuery] int pageNumber = UserService.DefaultPageNumber,
-        [FromQuery] int pageSize = UserService.DefaultPageSize)
+        [FromQuery] int pageSize = UserService.DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
         var users = await _userService.GetUsersAsync(
             role,
             isActive,
             searchTerm,
             pageNumber,
-            pageSize);
+            pageSize,
+            cancellationToken);
 
         return Ok(users);
     }
@@ -104,9 +110,9 @@ public class UsersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<AdminUserDto>> GetById(long id)
+    public async Task<ActionResult<AdminUserDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        var user = await _userService.GetUserByIdForAdminAsync(id);
+        var user = await _userService.GetUserByIdForAdminAsync(id, cancellationToken);
 
         if (user is null)
             return NotFound();
@@ -126,12 +132,15 @@ public class UsersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> SetActiveStatus(long id, UpdateUserStatusDto dto)
+    public async Task<IActionResult> SetActiveStatus(
+        long id,
+        UpdateUserStatusDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (!User.TryGetAuthenticatedUserId(out var actingAdminUserId))
             return Unauthorized();
 
-        bool updated = await _userService.SetUserActiveStatusAsync(actingAdminUserId, id, dto);
+        bool updated = await _userService.SetUserActiveStatusAsync(actingAdminUserId, id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -151,12 +160,15 @@ public class UsersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> UpdateRole(long id, UpdateUserRoleDto dto)
+    public async Task<IActionResult> UpdateRole(
+        long id,
+        UpdateUserRoleDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (!User.TryGetAuthenticatedUserId(out var actingAdminUserId))
             return Unauthorized();
 
-        bool updated = await _userService.UpdateUserRoleAsync(actingAdminUserId, id, dto);
+        bool updated = await _userService.UpdateUserRoleAsync(actingAdminUserId, id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();

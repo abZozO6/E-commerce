@@ -18,25 +18,35 @@ public class AddressesController : ControllerBase
         _addressService = addressService;
     }
 
-    // GET: api/Addresses
+    /// <summary>
+    /// Returns all shipping addresses belonging to the authenticated user.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<AddressDto>>> GetAll()
+    [ProducesResponseType(typeof(IEnumerable<AddressDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<IEnumerable<AddressDto>>> GetAll(CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var addresses = await _addressService.GetByUserIdAsync(userId);
+        var addresses = await _addressService.GetByUserIdAsync(userId, cancellationToken);
         return Ok(addresses);
     }
 
-    // GET: api/Addresses/5
+    /// <summary>
+    /// Returns a specific shipping address owned by the authenticated user.
+    /// </summary>
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<AddressDto>> GetById(long id)
+    [ProducesResponseType(typeof(AddressDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AddressDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var address = await _addressService.GetByIdAsync(id, userId);
+        var address = await _addressService.GetByIdAsync(id, userId, cancellationToken);
 
         if (address is null)
             return NotFound();
@@ -44,14 +54,21 @@ public class AddressesController : ControllerBase
         return Ok(address);
     }
 
-    // POST: api/Addresses
+    /// <summary>
+    /// Creates a new shipping address for the authenticated user.
+    /// </summary>
     [HttpPost]
-    public async Task<ActionResult<AddressDto>> Create(CreateAddressDto dto)
+    [ProducesResponseType(typeof(AddressDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AddressDto>> Create(CreateAddressDto dto, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var address = await _addressService.CreateAsync(userId, dto);
+        var address = await _addressService.CreateAsync(userId, dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -59,14 +76,21 @@ public class AddressesController : ControllerBase
             address);
     }
 
-    // PUT: api/Addresses/5
+    /// <summary>
+    /// Updates an existing shipping address owned by the authenticated user.
+    /// </summary>
     [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(long id, UpdateAddressDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Update(long id, UpdateAddressDto dto, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool updated = await _addressService.UpdateAsync(id, userId, dto);
+        bool updated = await _addressService.UpdateAsync(id, userId, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -74,14 +98,21 @@ public class AddressesController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/Addresses/5
+    /// <summary>
+    /// Deletes a shipping address owned by the authenticated user.
+    /// </summary>
     [HttpDelete("{id:long}")]
-    public async Task<IActionResult> Delete(long id)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool deleted = await _addressService.DeleteAsync(id, userId);
+        bool deleted = await _addressService.DeleteAsync(id, userId, cancellationToken);
 
         if (!deleted)
             return NotFound();
@@ -89,22 +120,26 @@ public class AddressesController : ControllerBase
         return NoContent();
     }
 
-    // PATCH: api/Addresses/5/default
+    /// <summary>
+    /// Sets the specified shipping address as the authenticated user's default address.
+    /// </summary>
     [HttpPatch("{id:long}/default")]
     [HttpPut("{id:long}/default")]
-    public async Task<IActionResult> SetDefault(long id)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetDefault(long id, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        bool updated = await _addressService.SetDefaultAddressAsync(id, userId);
+        bool updated = await _addressService.SetDefaultAddressAsync(id, userId, cancellationToken);
 
         if (!updated)
             return NotFound();
 
         return NoContent();
     }
-
-    private bool TryGetUserId(out long userId) =>
-        User.TryGetAuthenticatedUserId(out userId);
 }

@@ -1,8 +1,12 @@
-﻿
+﻿using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
+using Microsoft.Data.SqlClient;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
 
@@ -15,9 +19,10 @@ public class CategoryRepository : ICategoryRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<IEnumerable<Category>> GetAllActiveAsync()
+    public async Task<IEnumerable<Category>> GetAllActiveAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -28,12 +33,13 @@ public class CategoryRepository : ICategoryRepository
             ORDER BY Name ASC;
             """;
 
-        return await connection.QueryAsync<Category>(sql);
+        return await connection.QueryAsync<Category>(new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<Category>> GetAllAsync()
+    public async Task<IEnumerable<Category>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -43,12 +49,13 @@ public class CategoryRepository : ICategoryRepository
             ORDER BY ParentCategoryId ASC, Name ASC;
             """;
 
-        return await connection.QueryAsync<Category>(sql);
+        return await connection.QueryAsync<Category>(new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<Category>> GetRootCategoriesAsync()
+    public async Task<IEnumerable<Category>> GetRootCategoriesAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -60,13 +67,15 @@ public class CategoryRepository : ICategoryRepository
             ORDER BY Name ASC;
             """;
 
-        return await connection.QueryAsync<Category>(sql);
+        return await connection.QueryAsync<Category>(new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
     public async Task<IEnumerable<Category>> GetSubCategoriesAsync(
-        long parentCategoryId)
+        long parentCategoryId,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -79,13 +88,13 @@ public class CategoryRepository : ICategoryRepository
             """;
 
         return await connection.QueryAsync<Category>(
-            sql,
-            new { ParentCategoryId = parentCategoryId });
+            new CommandDefinition(sql, new { ParentCategoryId = parentCategoryId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Category?> GetByIdAsync(long categoryId)
+    public async Task<Category?> GetByIdAsync(long categoryId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -96,15 +105,15 @@ public class CategoryRepository : ICategoryRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Category>(
-            sql,
-            new { CategoryId = categoryId });
+            new CommandDefinition(sql, new { CategoryId = categoryId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<Category?> GetBySlugAsync(string slug)
+    public async Task<Category?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slug);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CategoryId, Name, Slug, ParentCategoryId,
@@ -116,17 +125,18 @@ public class CategoryRepository : ICategoryRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Category>(
-            sql,
-            new { Slug = slug });
+            new CommandDefinition(sql, new { Slug = slug }, cancellationToken: cancellationToken));
     }
 
     public async Task<bool> ExistsBySlugAsync(
         string slug,
-        long? excludeCategoryId = null)
+        long? excludeCategoryId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slug);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CAST(
@@ -143,27 +153,16 @@ public class CategoryRepository : ICategoryRepository
             """;
 
         return await connection.ExecuteScalarAsync<bool>(
-            sql,
-            new
-            {
-                Slug = slug,
-                ExcludeCategoryId = excludeCategoryId
-            });
+            new CommandDefinition(sql, new { Slug = slug, ExcludeCategoryId = excludeCategoryId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<long> CreateAsync(Category category)
+    public async Task<long> CreateAsync(Category category, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(category);
         NormalizeAndValidate(category);
 
-        if (category.ParentCategoryId == category.CategoryId &&
-            category.CategoryId != 0)
-        {
-            throw new InvalidOperationException(
-                "Category cannot be its own parent.");
-        }
-
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             INSERT INTO dbo.Categories
@@ -174,21 +173,24 @@ public class CategoryRepository : ICategoryRepository
             SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
             """;
 
-        return await connection.ExecuteScalarAsync<long>(sql, category);
+        try
+        {
+            return await connection.ExecuteScalarAsync<long>(
+                new CommandDefinition(sql, category, cancellationToken: cancellationToken));
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A category with the same slug already exists.");
+        }
     }
 
-    public async Task<bool> UpdateAsync(Category category)
+    public async Task<bool> UpdateAsync(Category category, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(category);
         NormalizeAndValidate(category);
 
-        if (category.ParentCategoryId == category.CategoryId)
-        {
-            throw new InvalidOperationException(
-                "Category cannot be its own parent.");
-        }
-
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Categories
@@ -200,9 +202,17 @@ public class CategoryRepository : ICategoryRepository
               AND IsDeleted = 0;
             """;
 
-        var rowsAffected = await connection.ExecuteAsync(sql, category);
+        try
+        {
+            var rowsAffected = await connection.ExecuteAsync(
+                new CommandDefinition(sql, category, cancellationToken: cancellationToken));
 
-        return rowsAffected > 0;
+            return rowsAffected > 0;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A category with the same slug already exists.");
+        }
     }
 
     private static void NormalizeAndValidate(Category category)
@@ -220,9 +230,10 @@ public class CategoryRepository : ICategoryRepository
             throw new ArgumentException("Category slug cannot exceed 120 characters.", nameof(category));
     }
 
-    public async Task<bool> DeleteAsync(long categoryId)
+    public async Task<bool> DeleteAsync(long categoryId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Categories
@@ -233,8 +244,7 @@ public class CategoryRepository : ICategoryRepository
             """;
 
         var rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new { CategoryId = categoryId });
+            new CommandDefinition(sql, new { CategoryId = categoryId }, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }

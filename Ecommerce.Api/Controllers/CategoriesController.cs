@@ -17,61 +17,88 @@ public class CategoriesController : ControllerBase
         _categoryService = categoryService;
     }
 
-    // GET: api/Categories
+    /// <summary>
+    /// Admin-only listing of all non-deleted categories (including inactive categories).
+    /// </summary>
+    [Authorize(Roles = "Admin")]
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetAll()
+    [ProducesResponseType(typeof(IEnumerable<CategoryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetAll(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryService.GetAllAsync();
+        var categories = await _categoryService.GetAllAsync(cancellationToken);
 
         return Ok(categories);
     }
 
-    // GET: api/Categories/active
+    /// <summary>
+    /// Returns all active, non-deleted categories.
+    /// </summary>
     [HttpGet("active")]
-    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetAllActive()
+    [ProducesResponseType(typeof(IEnumerable<CategoryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetAllActive(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryService.GetAllActiveAsync();
+        var categories = await _categoryService.GetAllActiveAsync(cancellationToken);
 
         return Ok(categories);
     }
 
-    // GET: api/Categories/root
+    /// <summary>
+    /// Returns all top-level (root) active categories.
+    /// </summary>
     [HttpGet("root")]
-    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetRootCategories()
+    [ProducesResponseType(typeof(IEnumerable<CategoryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<CategoryDto>>> GetRootCategories(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryService.GetRootCategoriesAsync();
+        var categories = await _categoryService.GetRootCategoriesAsync(cancellationToken);
 
         return Ok(categories);
     }
 
-    // GET: api/Categories/1/subcategories
+    /// <summary>
+    /// Returns active child subcategories for a given parent category.
+    /// </summary>
     [HttpGet("{parentCategoryId:long}/subcategories")]
+    [ProducesResponseType(typeof(IEnumerable<CategoryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<IEnumerable<CategoryDto>>> GetSubCategories(
-        long parentCategoryId)
+        long parentCategoryId,
+        CancellationToken cancellationToken = default)
     {
         var categories =
-            await _categoryService.GetSubCategoriesAsync(parentCategoryId);
+            await _categoryService.GetSubCategoriesAsync(parentCategoryId, cancellationToken);
 
         return Ok(categories);
     }
 
-    // GET: api/Categories/5
+    /// <summary>
+    /// Returns a category by its identifier.
+    /// </summary>
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<CategoryDto>> GetById(long id)
+    [ProducesResponseType(typeof(CategoryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<CategoryDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        var category = await _categoryService.GetByIdAsync(id);
+        var category = await _categoryService.GetByIdAsync(id, cancellationToken);
 
-        if (category is null)
+        if (category is null || (!category.IsActive && !User.IsInRole("Admin")))
             return NotFound();
 
         return Ok(category);
     }
 
-    // GET: api/Categories/slug/gaming-screens
+    /// <summary>
+    /// Returns an active category by its URL slug.
+    /// </summary>
     [HttpGet("slug/{slug}")]
-    public async Task<ActionResult<CategoryDto>> GetBySlug(string slug)
+    [ProducesResponseType(typeof(CategoryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<CategoryDto>> GetBySlug(string slug, CancellationToken cancellationToken = default)
     {
-        var category = await _categoryService.GetBySlugAsync(slug);
+        var category = await _categoryService.GetBySlugAsync(slug, cancellationToken);
 
         if (category is null)
             return NotFound();
@@ -79,13 +106,22 @@ public class CategoriesController : ControllerBase
         return Ok(category);
     }
 
-    // POST: api/Categories
+    /// <summary>
+    /// Admin-only endpoint to create a new category.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPost]
+    [ProducesResponseType(typeof(CategoryDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<CategoryDto>> Create(
-        CreateCategoryDto dto)
+        CreateCategoryDto dto,
+        CancellationToken cancellationToken = default)
     {
-        var category = await _categoryService.CreateAsync(dto);
+        var category = await _categoryService.CreateAsync(dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -93,14 +129,23 @@ public class CategoriesController : ControllerBase
             category);
     }
 
-    // PUT: api/Categories/5
+    /// <summary>
+    /// Admin-only endpoint to update an existing category.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(
         long id,
-        UpdateCategoryDto dto)
+        UpdateCategoryDto dto,
+        CancellationToken cancellationToken = default)
     {
-        bool updated = await _categoryService.UpdateAsync(id, dto);
+        bool updated = await _categoryService.UpdateAsync(id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -108,12 +153,19 @@ public class CategoriesController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/Categories/5
+    /// <summary>
+    /// Admin-only endpoint to soft-delete a category.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpDelete("{id:long}")]
-    public async Task<IActionResult> Delete(long id)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken = default)
     {
-        bool deleted = await _categoryService.DeleteAsync(id);
+        bool deleted = await _categoryService.DeleteAsync(id, cancellationToken);
 
         if (!deleted)
             return NotFound();

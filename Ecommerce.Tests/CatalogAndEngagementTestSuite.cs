@@ -182,18 +182,27 @@ internal static class CatalogAndEngagementTestSuite
                     $"statuses={string.Join(",", statuses)}");
             }
 
-            // CAT-AUTH-04: GET /api/Auth/me succeeds for valid JWT and rejects unauthenticated requests
+            // CAT-AUTH-04: GET /api/Auth/me succeeds for valid JWT (with numeric userId) and rejects unauthenticated requests
             {
                 using var anonResp = await client.GetAsync("/api/Auth/me");
                 using var authedReq = new HttpRequestMessage(HttpMethod.Get, "/api/Auth/me");
                 authedReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust1Token);
                 using var authedResp = await client.SendAsync(authedReq);
                 var meJson = await authedResp.Content.ReadAsStringAsync();
+                using var meDoc = JsonDocument.Parse(meJson);
+                bool hasNumericUserId = meDoc.RootElement.TryGetProperty("userId", out var uidEl) &&
+                                        uidEl.ValueKind == JsonValueKind.Number &&
+                                        uidEl.TryGetInt64(out var parsedUid) &&
+                                        parsedUid > 0;
+                bool hasEmail = meDoc.RootElement.TryGetProperty("email", out var emailEl) &&
+                                string.Equals(emailEl.GetString(), "cust_one@example.com", StringComparison.OrdinalIgnoreCase);
 
                 Assert(anonResp.StatusCode == HttpStatusCode.Unauthorized &&
                        authedResp.StatusCode == HttpStatusCode.OK &&
-                       meJson.Contains("cust_one@example.com", StringComparison.OrdinalIgnoreCase),
-                    "CAT-AUTH-04: GET /api/Auth/me requires JWT (401 anon, 200 authenticated)");
+                       hasNumericUserId &&
+                       hasEmail,
+                    "CAT-AUTH-04: GET /api/Auth/me requires JWT (401 anon, 200 authenticated with numeric userId)",
+                    $"anon={(int)anonResp.StatusCode}, authed={(int)authedResp.StatusCode}, me={meJson}");
             }
 
             // ====================================================================
@@ -270,6 +279,15 @@ internal static class CatalogAndEngagementTestSuite
 
                 using var getDeletedResp = await client.GetAsync($"/api/Categories/{created.CategoryId}");
 
+                // SEC-05: Full category listing requires Admin (401 anon, 403 customer) and inactive GetById returns 404 publicly
+                using var anonCatsResp = await client.GetAsync("/api/Categories");
+                using var custCatsReq = new HttpRequestMessage(HttpMethod.Get, "/api/Categories");
+                custCatsReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust1Token);
+                using var custCatsResp = await client.SendAsync(custCatsReq);
+                using var admCatsReq = new HttpRequestMessage(HttpMethod.Get, "/api/Categories");
+                admCatsReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+                using var admCatsResp = await client.SendAsync(admCatsReq);
+
                 using var recreateReq = new HttpRequestMessage(HttpMethod.Post, "/api/Categories")
                 {
                     Content = JsonContent.Create(new CreateCategoryDto { Name = "Seasonal Promo" })
@@ -288,8 +306,11 @@ internal static class CatalogAndEngagementTestSuite
 
                 Assert(delResp.StatusCode == HttpStatusCode.NoContent &&
                        getDeletedResp.StatusCode == HttpStatusCode.NotFound &&
+                       anonCatsResp.StatusCode == HttpStatusCode.Unauthorized &&
+                       custCatsResp.StatusCode == HttpStatusCode.Forbidden &&
+                       admCatsResp.StatusCode == HttpStatusCode.OK &&
                        recreateResp.StatusCode == HttpStatusCode.Created,
-                    "CAT-CAT-02: Soft-deleted Category is excluded from reads and allows slug reuse (UX_Categories_Slug_Active)");
+                    "CAT-CAT-02: Soft-deleted Category is excluded, slug reused, and GET /api/Categories requires Admin (SEC-05)");
             }
 
             // CAT-BRD-01: Brand CRUD + soft-delete reuse + SQLi string stored safely
@@ -329,12 +350,26 @@ internal static class CatalogAndEngagementTestSuite
                 reuseExec.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
                 using var reuseResp = await client.SendAsync(reuseExec);
 
+                using var badLogoReq = new HttpRequestMessage(HttpMethod.Post, "/api/Brands")
+                {
+                    Content = JsonContent.Create(new CreateBrandDto { Name = "BadLogoBrand", LogoUrl = "javascript:alert(1)" })
+                };
+                badLogoReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+                using var badLogoResp = await client.SendAsync(badLogoReq);
+
+                // SEC-05: GET /api/Brands requires Admin (401/403) while /active remains public
+                using var anonBrandsResp = await client.GetAsync("/api/Brands");
+                using var publicActiveBrandsResp = await client.GetAsync("/api/Brands/active");
+
                 Assert(custBrdResp.StatusCode == HttpStatusCode.Forbidden &&
                        admBrdResp.StatusCode == HttpStatusCode.Created &&
                        brand.Name == "Apex' OR '1'='1" &&
                        delExecResp.StatusCode == HttpStatusCode.NoContent &&
-                       reuseResp.StatusCode == HttpStatusCode.Created,
-                    "CAT-BRD-01: Brand CRUD enforces Admin, soft-delete name/slug reuse, and stores SQLi payloads safely as literal strings");
+                       reuseResp.StatusCode == HttpStatusCode.Created &&
+                       badLogoResp.StatusCode == HttpStatusCode.BadRequest &&
+                       anonBrandsResp.StatusCode == HttpStatusCode.Unauthorized &&
+                       publicActiveBrandsResp.StatusCode == HttpStatusCode.OK,
+                    "CAT-BRD-01: Brand CRUD enforces Admin (incl. SEC-05 GET /api/Brands), LogoUrl http/https, soft-delete reuse & SQLi safety");
             }
 
             // ====================================================================
@@ -544,8 +579,32 @@ internal static class CatalogAndEngagementTestSuite
                     "CAT-IMG-01: ProductImages preserves single primary image invariant and blocks cross-product image IDOR");
             }
 
-            // CAT-REV-01: Review validation, concurrent duplicate review (DEF-04), ownership update/delete, summary
+            // CAT-REV-01: Review verified purchase (H-01), rating, concurrent duplicate (DEF-04), ownership, C-02 deleted reviewer exclusion, summary
             {
+                // H-01: Customer with no delivered/paid order for this product MUST get 403 Forbidden
+                using var unpurchasedRevReq = new HttpRequestMessage(HttpMethod.Post, $"/api/products/{activeProductId}/reviews")
+                {
+                    Content = JsonContent.Create(new CreateProductReviewDto { Rating = 5, Comment = "Never purchased" })
+                };
+                unpurchasedRevReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust1Token);
+                using var unpurchasedRevResp = await client.SendAsync(unpurchasedRevReq);
+
+                // Seed verified purchase orders (Delivered for cust1, Paid non-cancelled for cust2)
+                await conn.ExecuteAsync("""
+                    DECLARE @o1 BIGINT, @o2 BIGINT;
+                    INSERT INTO dbo.Orders (UserId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount, ShippingCost, TotalAmount, ShippingFullName, ShippingPhone, ShippingCity, ShippingStreet)
+                    VALUES (@Cust1Id, 'Delivered', 'Paid', 'Card', 949.95, 0, 0, 949.95, N'Customer One', N'+20100000001', N'Cairo', N'Street 1');
+                    SET @o1 = SCOPE_IDENTITY();
+                    INSERT INTO dbo.OrderItems (OrderId, ProductId, ProductName, SKU, UnitPrice, Quantity, LineTotal)
+                    VALUES (@o1, @ProductId, N'Pro Phone X1', N'SKU-PRO-X1', 949.95, 1, 949.95);
+
+                    INSERT INTO dbo.Orders (UserId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount, ShippingCost, TotalAmount, ShippingFullName, ShippingPhone, ShippingCity, ShippingStreet)
+                    VALUES (@Cust2Id, 'Confirmed', 'Paid', 'Card', 949.95, 0, 0, 949.95, N'Customer Two', N'+20100000002', N'Alex', N'Street 2');
+                    SET @o2 = SCOPE_IDENTITY();
+                    INSERT INTO dbo.OrderItems (OrderId, ProductId, ProductName, SKU, UnitPrice, Quantity, LineTotal)
+                    VALUES (@o2, @ProductId, N'Pro Phone X1', N'SKU-PRO-X1', 949.95, 1, 949.95);
+                    """, new { Cust1Id = cust1Id, Cust2Id = cust2Id, ProductId = activeProductId });
+
                 // Invalid rating 6 rejected
                 using var badRevReq = new HttpRequestMessage(HttpMethod.Post, $"/api/products/{activeProductId}/reviews")
                 {
@@ -570,12 +629,12 @@ internal static class CatalogAndEngagementTestSuite
                 gate.Set();
                 var revStatuses = await Task.WhenAll(revTasks);
 
-                // Fetch cust1 review id via GET /api/reviews/my
-                using var myRevReq = new HttpRequestMessage(HttpMethod.Get, "/api/reviews/my");
+                // Fetch cust1 review id via GET /api/reviews/my (paginated)
+                using var myRevReq = new HttpRequestMessage(HttpMethod.Get, "/api/reviews/my?pageNumber=1&pageSize=20");
                 myRevReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust1Token);
                 using var myRevResp = await client.SendAsync(myRevReq);
-                var myRevs = await myRevResp.Content.ReadFromJsonAsync<List<ProductReviewDto>>(jsonOpts);
-                var cust1ReviewId = myRevs!.First().ReviewId;
+                var myRevs = await myRevResp.Content.ReadFromJsonAsync<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductReviewDto>>(jsonOpts);
+                var cust1ReviewId = myRevs!.Items.First().ReviewId;
 
                 // Cust2 attempts to edit Cust1 review -> 403/404 blocked
                 using var idorEditReq = new HttpRequestMessage(HttpMethod.Put, $"/api/products/{activeProductId}/reviews/{cust1ReviewId}")
@@ -596,13 +655,20 @@ internal static class CatalogAndEngagementTestSuite
                 using var summaryResp = await client.GetAsync($"/api/products/{activeProductId}/reviews/summary");
                 var summary = await summaryResp.Content.ReadFromJsonAsync<ProductRatingSummaryDto>(jsonOpts);
 
+                // C-02: Soft-deleting cust2 excludes cust2 review from GET /reviews (matching /summary and /details)
+                await conn.ExecuteAsync("UPDATE dbo.Users SET IsDeleted = 1, IsActive = 0, DeletedAt = SYSUTCDATETIME() WHERE UserId = @Id;", new { Id = cust2Id });
+                using var listWhileDeletedResp = await client.GetAsync($"/api/products/{activeProductId}/reviews?pageNumber=1&pageSize=20");
+                var listWhileDeleted = await listWhileDeletedResp.Content.ReadFromJsonAsync<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductReviewDto>>(jsonOpts);
+                await conn.ExecuteAsync("UPDATE dbo.Users SET IsDeleted = 0, IsActive = 1, DeletedAt = NULL WHERE UserId = @Id;", new { Id = cust2Id });
+
                 // Admin deletes Cust2 review (owner-or-admin rule)
                 var c2Rev = await c2RevResp.Content.ReadFromJsonAsync<ProductReviewDto>(jsonOpts);
                 using var adminDelRevReq = new HttpRequestMessage(HttpMethod.Delete, $"/api/products/{activeProductId}/reviews/{c2Rev!.ReviewId}");
                 adminDelRevReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
                 using var adminDelRevResp = await client.SendAsync(adminDelRevReq);
 
-                Assert(badRevResp.StatusCode == HttpStatusCode.BadRequest &&
+                Assert(unpurchasedRevResp.StatusCode == HttpStatusCode.Forbidden &&
+                       badRevResp.StatusCode == HttpStatusCode.BadRequest &&
                        revStatuses.Count(s => s == HttpStatusCode.Created) == 1 &&
                        revStatuses.Count(s => s == HttpStatusCode.Conflict) == 2 &&
                        revStatuses.All(s => (int)s < 500) &&
@@ -610,9 +676,11 @@ internal static class CatalogAndEngagementTestSuite
                        summaryResp.StatusCode == HttpStatusCode.OK &&
                        Math.Abs(summary!.AverageRating - 4.0) < 0.01 &&
                        summary.TotalReviews == 2 &&
+                       listWhileDeleted!.Items.Count == 1 &&
+                       listWhileDeleted.Items.All(r => r.UserId == cust1Id) &&
                        adminDelRevResp.StatusCode == HttpStatusCode.NoContent,
-                    "CAT-REV-01: Reviews enforce 1..5 rating, 1-review-per-user concurrency 409 (DEF-04), IDOR edit block, summary accuracy & admin delete",
-                    $"revStatuses={string.Join(",", revStatuses)}, avg={summary?.AverageRating}");
+                    "CAT-REV-01: Reviews enforce verified purchase (H-01 403), 1..5 rating, 1-review-per-user concurrency 409, IDOR block, C-02 soft-delete exclusion & summary",
+                    $"unpurch={(int)unpurchasedRevResp.StatusCode}, revStatuses={string.Join(",", revStatuses)}, avg={summary?.AverageRating}, listDel={listWhileDeleted?.Items.Count}");
             }
 
             // CAT-SPEC-01: Specifications upsert, bulk replace, duplicate prevention, Arabic/Unicode
@@ -810,16 +878,56 @@ internal static class CatalogAndEngagementTestSuite
                 try { await cartSvc.GetOrCreateAsync(inactiveUid); } catch (InvalidOperationException) { rejectedCartSvc = true; }
                 try { await cartItemSvc.AddItemAsync(inactiveUid, new AddCartItemDto { ProductId = activeProductId, Quantity = 1 }); } catch (InvalidOperationException) { rejectedCartItemSvc = true; }
 
+                // D-01: Cart details exposes IsAvailable = true while product is active, and false when deactivated
+                bool activeCartItemAvailable = details!.Single().IsAvailable;
+                await conn.ExecuteAsync("UPDATE dbo.Products SET IsActive = 0 WHERE ProductId = @Id;", new { Id = activeProductId });
+                using var detInactiveReq = new HttpRequestMessage(HttpMethod.Get, "/api/cart/details");
+                detInactiveReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust1Token);
+                using var detInactiveResp = await client.SendAsync(detInactiveReq);
+                var detailsAfterDeact = await detInactiveResp.Content.ReadFromJsonAsync<List<CartItemDetailsDto>>(jsonOpts);
+                bool inactiveCartItemUnavailable = !detailsAfterDeact!.Single().IsAvailable;
+                await conn.ExecuteAsync("UPDATE dbo.Products SET IsActive = 1 WHERE ProductId = @Id;", new { Id = activeProductId });
+
                 Assert(addResp.StatusCode == HttpStatusCode.OK &&
                        (overStockResp.StatusCode == HttpStatusCode.Conflict || overStockResp.StatusCode == HttpStatusCode.BadRequest) &&
                        idorCartResp.StatusCode == HttpStatusCode.NotFound &&
                        detResp.StatusCode == HttpStatusCode.OK &&
                        details!.Single().UnitPrice == 949.95m &&
+                       activeCartItemAvailable &&
+                       inactiveCartItemUnavailable &&
                        addHiddenCatResp.StatusCode == HttpStatusCode.BadRequest &&
                        rejectedCartSvc &&
                        rejectedCartItemSvc,
-                    "CAT-CRT-01: Cart enforces stock limit, DB pricing, IDOR isolation, DEF-03 hidden category rejection, and DEF-07 inactive user rejection",
-                    $"add={(int)addResp.StatusCode}, over={(int)overStockResp.StatusCode}, idor={(int)idorCartResp.StatusCode}, det={(int)detResp.StatusCode}, price={details?.FirstOrDefault()?.UnitPrice}, hiddenCat={(int)addHiddenCatResp.StatusCode}, rejCart={rejectedCartSvc}, rejItem={rejectedCartItemSvc}");
+                    "CAT-CRT-01: Cart enforces stock limit, DB pricing, IsAvailable (D-01), IDOR isolation, DEF-03 hidden category rejection, and DEF-07 inactive user rejection",
+                    $"add={(int)addResp.StatusCode}, over={(int)overStockResp.StatusCode}, idor={(int)idorCartResp.StatusCode}, det={(int)detResp.StatusCode}, availActive={activeCartItemAvailable}, unavailInactive={inactiveCartItemUnavailable}, hiddenCat={(int)addHiddenCatResp.StatusCode}, rejCart={rejectedCartSvc}, rejItem={rejectedCartItemSvc}");
+
+                // MED-03 & C-01: Review create AND GET /reviews/details + GET /reviews/{id} on inactive category/product MUST return 404 NotFound
+                var hiddenCatProductId = await conn.ExecuteScalarAsync<long>("""
+                    INSERT INTO dbo.Products (CategoryId, BrandId, Name, Slug, SKU, Price, StockQuantity, WarrantyMonths, IsActive)
+                    OUTPUT INSERTED.ProductId
+                    VALUES (@CategoryId, @BrandId, N'Hidden Category Review Product', N'hidden-cat-rev-prod', N'SKU-HID-REV-001', 100.00, 10, 12, 1);
+                    """, new { CategoryId = inactiveCatId, BrandId = activeBrandId });
+                var hiddenSeedReviewId = await conn.ExecuteScalarAsync<long>("""
+                    INSERT INTO dbo.ProductReviews (ProductId, UserId, Rating, Comment)
+                    OUTPUT INSERTED.ReviewId
+                    VALUES (@ProductId, @UserId, 5, N'Seeded hidden review');
+                    """, new { ProductId = hiddenCatProductId, UserId = cust1Id });
+
+                using var hiddenRevReq = new HttpRequestMessage(HttpMethod.Post, $"/api/products/{hiddenCatProductId}/reviews")
+                {
+                    Content = JsonContent.Create(new CreateProductReviewDto { Rating = 5, Comment = "Should fail for inactive category" })
+                };
+                hiddenRevReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cust2Token);
+                using var hiddenRevResp = await client.SendAsync(hiddenRevReq);
+
+                using var hiddenRevDetailsResp = await client.GetAsync($"/api/products/{hiddenCatProductId}/reviews/details");
+                using var hiddenRevByIdResp = await client.GetAsync($"/api/products/{hiddenCatProductId}/reviews/{hiddenSeedReviewId}");
+
+                Assert(hiddenRevResp.StatusCode == HttpStatusCode.NotFound &&
+                       hiddenRevDetailsResp.StatusCode == HttpStatusCode.NotFound &&
+                       hiddenRevByIdResp.StatusCode == HttpStatusCode.NotFound,
+                    "CAT-REV-02: Inactive-category product rejects review creation AND returns 404 on /reviews/details and /reviews/{id} (MED-03 / C-01)",
+                    $"create={(int)hiddenRevResp.StatusCode}, details={(int)hiddenRevDetailsResp.StatusCode}, byId={(int)hiddenRevByIdResp.StatusCode}");
             }
         }
         catch (Exception ex)

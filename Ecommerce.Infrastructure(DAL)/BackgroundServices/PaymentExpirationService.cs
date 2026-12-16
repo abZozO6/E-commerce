@@ -108,7 +108,7 @@ public sealed class PaymentExpirationService : BackgroundService
 
             try
             {
-                var result = await paymentRepository.ExpirePaymentAsync(paymentId, ExpirationReason);
+                var result = await paymentRepository.ExpirePaymentAsync(paymentId, ExpirationReason, cancellationToken);
 
                 switch (result)
                 {

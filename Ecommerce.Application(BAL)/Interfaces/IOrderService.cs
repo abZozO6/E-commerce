@@ -1,37 +1,43 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Orders;
+﻿using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Common;
+using Ecommerce.Application_BAL_.DTOs.Orders;
 using Ecommerce.Core.Enums;
 
-namespace Ecommerce.Application_BAL_.Interfaces
+namespace Ecommerce.Application_BAL_.Interfaces;
+
+public interface IOrderService
 {
-    public interface IOrderService
-    {
-        // Customer
-        Task<IEnumerable<OrderDto>> GetMyOrdersAsync(long userId);
+    Task<IEnumerable<OrderDto>> GetMyOrdersAsync(long userId, CancellationToken cancellationToken = default);
 
-        Task<OrderDto?> GetMyOrderByIdAsync(long orderId, long userId);
+    Task<PagedResult<OrderDto>> GetMyOrdersPagedAsync(
+        long userId,
+        int pageNumber = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default);
 
-        Task<long> CreateAsync(long userId, CreateOrderDto dto);
+    Task<OrderDto?> GetMyOrderByIdAsync(long orderId, long userId, CancellationToken cancellationToken = default);
 
-        Task<bool> CancelMyOrderAsync(long orderId, long userId);
+    Task<long> CreateAsync(long userId, CreateOrderDto dto, CancellationToken cancellationToken = default);
 
+    Task<OrderCancellationResult> CancelMyOrderAsync(long orderId, long userId, CancellationToken cancellationToken = default);
 
-        // Admin
-        Task<IEnumerable<OrderDto>> GetAllOrdersAsync(string? status = null);
+    Task<IEnumerable<OrderDto>> GetAllOrdersAsync(string? status = null, CancellationToken cancellationToken = default);
 
-        Task<OrderDto?> GetOrderByIdAsync(long orderId);
+    Task<PagedResult<OrderDto>> GetAllOrdersPagedAsync(
+        string? status = null,
+        int pageNumber = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default);
 
-        /// <summary>
-        /// Admin-only: validate the transition, update the order status,
-        /// and record an audit log entry atomically.
-        /// </summary>
-        Task<OrderStatusUpdateResult> AdminUpdateStatusAsync(
-            long orderId,
-            long adminUserId,
-            AdminUpdateOrderStatusDto dto);
+    Task<OrderDto?> GetOrderByIdAsync(long orderId, CancellationToken cancellationToken = default);
 
-        /// <summary>
-        /// Returns all order status audit log entries for the specified order, newest first.
-        /// </summary>
-        Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(long orderId);
-    }
+    Task<OrderStatusUpdateResult> AdminUpdateStatusAsync(
+        long orderId,
+        long adminUserId,
+        AdminUpdateOrderStatusDto dto,
+        CancellationToken cancellationToken = default);
+
+    Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(long orderId, CancellationToken cancellationToken = default);
 }

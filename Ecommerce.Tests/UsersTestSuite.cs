@@ -629,6 +629,46 @@ internal static class UsersTestSuite
                 // Now Primary Admin is once again the LAST active Admin -> demotion/deactivation must still be blocked
                 var lastAdminAgainAfterDeact = await userRepo.SetActiveStatusForAdminAsync(primaryAdminId, false);
 
+                // B-01: Concurrent mutual admin deactivation (two active admins deactivating each other simultaneously)
+                // Direct repository check guarantees deterministic 1x Success + 1x LastAdminProtected via sp_getapplock (zero SQL deadlock 1205)
+                using var reactivateC2Req = new HttpRequestMessage(HttpMethod.Put, $"/api/Users/{customer2Id}/status");
+                reactivateC2Req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+                reactivateC2Req.Content = JsonContent.Create(new UpdateUserStatusDto { IsActive = true });
+                using var reactivateC2Resp = await client.SendAsync(reactivateC2Req);
+
+                using var repoGate = new ManualResetEventSlim(false);
+                var repoMutual1 = Task.Run(async () => { repoGate.Wait(); return await userRepo.SetActiveStatusForAdminAsync(customer2Id, false); });
+                var repoMutual2 = Task.Run(async () => { repoGate.Wait(); return await userRepo.SetActiveStatusForAdminAsync(primaryAdminId, false); });
+                repoGate.Set();
+                var repoMutualResults = await Task.WhenAll(repoMutual1, repoMutual2);
+
+                // Ensure primaryAdminId stays active and reactivate customer2Id for concurrent HTTP check
+                await userRepo.SetActiveStatusForAdminAsync(primaryAdminId, true);
+                await userRepo.SetActiveStatusForAdminAsync(customer2Id, true);
+                string admin2Token = await LoginTokenAsync("bob_special@example.com", sharedPassword);
+
+                using var mutualGate = new ManualResetEventSlim(false);
+                var mutualTask1 = Task.Run(async () =>
+                {
+                    mutualGate.Wait();
+                    using var req = new HttpRequestMessage(HttpMethod.Put, $"/api/Users/{customer2Id}/status");
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+                    req.Content = JsonContent.Create(new UpdateUserStatusDto { IsActive = false });
+                    using var resp = await client.SendAsync(req);
+                    return resp.StatusCode;
+                });
+                var mutualTask2 = Task.Run(async () =>
+                {
+                    mutualGate.Wait();
+                    using var req = new HttpRequestMessage(HttpMethod.Put, $"/api/Users/{primaryAdminId}/status");
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin2Token);
+                    req.Content = JsonContent.Create(new UpdateUserStatusDto { IsActive = false });
+                    using var resp = await client.SendAsync(req);
+                    return resp.StatusCode;
+                });
+                mutualGate.Set();
+                var mutualStatuses = await Task.WhenAll(mutualTask1, mutualTask2);
+
                 Assert(emptyBodyResp.StatusCode == HttpStatusCode.BadRequest &&
                        selfDeactResp.StatusCode == HttpStatusCode.Conflict &&
                        selfDemoteResp.StatusCode == HttpStatusCode.Conflict &&
@@ -638,8 +678,15 @@ internal static class UsersTestSuite
                        deactCustResp.StatusCode == HttpStatusCode.NoContent &&
                        deactivatedMeResp.StatusCode == HttpStatusCode.Unauthorized &&
                        deactCust2Resp.StatusCode == HttpStatusCode.NoContent &&
-                       lastAdminAgainAfterDeact == UserAdminUpdateResult.LastAdminProtected,
-                    "USR-ADM-03: Self/last-admin protection, status/role updates, missing-body 400 guard, and AUTH-01 revocation verified");
+                       lastAdminAgainAfterDeact == UserAdminUpdateResult.LastAdminProtected &&
+                       reactivateC2Resp.StatusCode == HttpStatusCode.NoContent &&
+                       repoMutualResults.Count(r => r == UserAdminUpdateResult.Success) == 1 &&
+                       repoMutualResults.Count(r => r == UserAdminUpdateResult.LastAdminProtected) == 1 &&
+                       mutualStatuses.Count(s => s == HttpStatusCode.NoContent) == 1 &&
+                       mutualStatuses.Count(s => s is HttpStatusCode.Conflict or HttpStatusCode.Unauthorized) == 1 &&
+                       mutualStatuses.All(s => (int)s < 500),
+                    "USR-ADM-03: Self/last-admin protection, concurrent mutual deactivation (B-01 Success/LastAdminProtected & 204/(409|401) no 500), role/status updates & AUTH-01 revocation",
+                    $"repo={string.Join(",", repoMutualResults)}, http={string.Join(",", mutualStatuses)}");
             }
 
             await app.StopAsync();
@@ -684,20 +731,20 @@ internal static class UsersTestSuite
 
     private sealed class StubUserRepo : IUserRepository
     {
-        public Task<User?> GetByIdAsync(long userId) => Task.FromResult<User?>(null);
-        public Task<User?> GetByEmailAsync(string email) => Task.FromResult<User?>(null);
-        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false) => Task.FromResult<IEnumerable<User>>(Array.Empty<User>());
-        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12) =>
+        public Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default) => Task.FromResult<User?>(null);
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => Task.FromResult<User?>(null);
+        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false, CancellationToken cancellationToken = default) => Task.FromResult<IEnumerable<User>>(Array.Empty<User>());
+        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) =>
             Task.FromResult<(IReadOnlyList<User>, int)>((Array.Empty<User>(), 0));
-        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null) => Task.FromResult(false);
-        public Task<long> CreateAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateProfileAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateRoleAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash) => throw new NotImplementedException();
-        public Task<bool> SoftDeleteAsync(long userId) => throw new NotImplementedException();
-        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes) => throw new NotImplementedException();
-        public Task<bool> ResetLoginAttemptsAsync(long userId) => throw new NotImplementedException();
+        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<long> CreateAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateProfileAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateRoleAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SoftDeleteAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ResetLoginAttemptsAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

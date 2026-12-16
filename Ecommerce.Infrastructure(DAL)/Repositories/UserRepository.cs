@@ -1,4 +1,9 @@
-﻿using System.Data;
+﻿using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
@@ -19,63 +24,68 @@ public class UserRepository : IUserRepository
             ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public async Task<User?> GetByIdAsync(long userId)
+    public async Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT UserId, FullName, Email, PasswordHash, Role,
                    IsActive, IsDeleted, DeletedAt, CreatedAt,
                    FailedLoginAttempts, LockoutEnd
             FROM dbo.Users
             WHERE UserId = @UserId
-              AND IsDeleted = 0;";
+              AND IsDeleted = 0;
+            """;
 
         var user = await connection.QuerySingleOrDefaultAsync<User>(
-            sql,
-            new { UserId = userId });
+            new CommandDefinition(sql, new { UserId = userId }, cancellationToken: cancellationToken));
 
         return NormalizeUtc(user);
     }
 
-    public async Task<User?> GetByEmailAsync(string email)
+    public async Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT UserId, FullName, Email, PasswordHash, Role,
                    IsActive, IsDeleted, DeletedAt, CreatedAt,
                    FailedLoginAttempts, LockoutEnd
             FROM dbo.Users
             WHERE Email = @Email
-              AND IsDeleted = 0;";
+              AND IsDeleted = 0;
+            """;
 
         var user = await connection.QuerySingleOrDefaultAsync<User>(
-            sql,
-            new { Email = email.Trim() });
+            new CommandDefinition(sql, new { Email = email.Trim() }, cancellationToken: cancellationToken));
 
         return NormalizeUtc(user);
     }
 
-    public async Task<IEnumerable<User>> GetAllAsync( bool includeDeleted = false)
+    public async Task<IEnumerable<User>> GetAllAsync(
+        bool includeDeleted = false,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT UserId, FullName, Email, PasswordHash, Role,
                    IsActive, IsDeleted, DeletedAt, CreatedAt,
                    FailedLoginAttempts, LockoutEnd
             FROM dbo.Users
             WHERE (@IncludeDeleted = 1 OR IsDeleted = 0)
-            ORDER BY CreatedAt DESC;";
+            ORDER BY CreatedAt DESC;
+            """;
 
         var users = await connection.QueryAsync<User>(
-            sql,
-            new { IncludeDeleted = includeDeleted });
+            new CommandDefinition(sql, new { IncludeDeleted = includeDeleted }, cancellationToken: cancellationToken));
 
         return users.Select(user => NormalizeUtc(user)!);
     }
@@ -85,7 +95,8 @@ public class UserRepository : IUserRepository
         bool? isActive = null,
         string? searchTerm = null,
         int pageNumber = 1,
-        int pageSize = 12)
+        int pageSize = 12,
+        CancellationToken cancellationToken = default)
     {
         if (pageNumber < 1)
             throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
@@ -105,6 +116,7 @@ public class UserRepository : IUserRepository
         long offset = (long)(pageNumber - 1) * pageSize;
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string whereClause = """
             WHERE IsDeleted = 0
@@ -123,24 +135,28 @@ public class UserRepository : IUserRepository
             {whereClause};
 
             SELECT UserId, FullName, Email, Role,
-                   IsActive, IsDeleted, DeletedAt, CreatedAt, LockoutEnd
+                   IsActive, IsDeleted, CreatedAt, LockoutEnd
             FROM dbo.Users
             {whereClause}
             ORDER BY CreatedAt DESC, UserId DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
             """;
 
-        using var grid = await connection.QueryMultipleAsync(sql, new
-        {
-            Role = normalizedRole is null
-                ? null
-                : (string.Equals(normalizedRole, "Admin", StringComparison.OrdinalIgnoreCase) ? "Admin" : "Customer"),
-            IsActive = isActive,
-            SearchTerm = normalizedSearch,
-            SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
-            Offset = offset,
-            PageSize = pageSize
-        });
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    Role = normalizedRole is null
+                        ? null
+                        : (string.Equals(normalizedRole, "Admin", StringComparison.OrdinalIgnoreCase) ? "Admin" : "Customer"),
+                    IsActive = isActive,
+                    SearchTerm = normalizedSearch,
+                    SearchPattern = normalizedSearch is null ? null : $"%{EscapeLikePattern(normalizedSearch)}%",
+                    Offset = offset,
+                    PageSize = pageSize
+                },
+                cancellationToken: cancellationToken));
 
         int totalCount = await grid.ReadSingleAsync<int>();
         var items = (await grid.ReadAsync<User>())
@@ -150,22 +166,20 @@ public class UserRepository : IUserRepository
         return (items, totalCount);
     }
 
-    /// <summary>
-    /// Checks whether an active, non-deleted account uses the specified email.
-    /// An optional user identifier can be excluded during profile updates.
-    /// </summary>
-    public async Task<bool> EmailExistsAsync(string email,long? excludeUserId = null)
+    public async Task<bool> EmailExistsAsync(
+        string email,
+        long? excludeUserId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
 
         if (excludeUserId.HasValue && excludeUserId.Value <= 0)
-        {
             throw new ArgumentOutOfRangeException(nameof(excludeUserId));
-        }
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT CASE WHEN EXISTS
             (
                 SELECT 1
@@ -174,22 +188,17 @@ public class UserRepository : IUserRepository
                   AND IsDeleted = 0
                   AND (@ExcludeId IS NULL OR UserId <> @ExcludeId)
             )
-            THEN 1 ELSE 0 END;";
+            THEN 1 ELSE 0 END;
+            """;
 
         return await connection.ExecuteScalarAsync<bool>(
-            sql,
-            new
-            {
-                Email = email.Trim(),
-                ExcludeId = excludeUserId
-            });
+            new CommandDefinition(
+                sql,
+                new { Email = email.Trim(), ExcludeId = excludeUserId },
+                cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Creates a user and returns the generated identifier.
-    /// The password must already be securely hashed.
-    /// </summary>
-    public async Task<long> CreateAsync(User user)
+    public async Task<long> CreateAsync(User user, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);
 
@@ -219,27 +228,31 @@ public class UserRepository : IUserRepository
         normalizedRole = string.Equals(normalizedRole, "Admin", StringComparison.OrdinalIgnoreCase) ? "Admin" : "Customer";
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             INSERT INTO dbo.Users
                 (FullName, Email, PasswordHash, Role, IsActive)
             VALUES
                 (@FullName, @Email, @PasswordHash, @Role, @IsActive);
 
-            SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+            SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+            """;
 
         try
         {
             return await connection.ExecuteScalarAsync<long>(
-                sql,
-                new
-                {
-                    FullName = fullName,
-                    Email = email,
-                    user.PasswordHash,
-                    Role = normalizedRole,
-                    user.IsActive
-                });
+                new CommandDefinition(
+                    sql,
+                    new
+                    {
+                        FullName = fullName,
+                        Email = email,
+                        user.PasswordHash,
+                        Role = normalizedRole,
+                        user.IsActive
+                    },
+                    cancellationToken: cancellationToken));
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
@@ -247,11 +260,7 @@ public class UserRepository : IUserRepository
         }
     }
 
-    /// <summary>
-    /// Updates the basic profile information of a non-deleted user.
-    /// This method cannot change the user's role, password, or account status.
-    /// </summary>
-    public async Task<bool> UpdateProfileAsync(User user)
+    public async Task<bool> UpdateProfileAsync(User user, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);
 
@@ -269,25 +278,24 @@ public class UserRepository : IUserRepository
             throw new ArgumentException("Email cannot exceed 256 characters.", nameof(user));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             UPDATE dbo.Users
             SET FullName = @FullName,
                 Email = @Email
             WHERE UserId = @UserId
               AND IsDeleted = 0
-              AND IsActive = 1;";
+              AND IsActive = 1;
+            """;
 
         try
         {
             int rowsAffected = await connection.ExecuteAsync(
-                sql,
-                new
-                {
-                    user.UserId,
-                    FullName = fullName,
-                    Email = email
-                });
+                new CommandDefinition(
+                    sql,
+                    new { user.UserId, FullName = fullName, Email = email },
+                    cancellationToken: cancellationToken));
 
             return rowsAffected > 0;
         }
@@ -297,11 +305,10 @@ public class UserRepository : IUserRepository
         }
     }
 
-    /// <summary>
-    /// Updates the role of a non-deleted user.
-    /// The caller must verify administrator authorization.
-    /// </summary>
-    public async Task<bool> UpdateRoleAsync(long userId, string newRole)
+    public async Task<bool> UpdateRoleAsync(
+        long userId,
+        string newRole,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
         ArgumentException.ThrowIfNullOrWhiteSpace(newRole);
@@ -309,34 +316,35 @@ public class UserRepository : IUserRepository
         var allowedRoles = new[] { "Customer", "Admin" };
 
         if (!allowedRoles.Contains(newRole, StringComparer.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                "The specified role is not supported.",
-                nameof(newRole));
-        }
+            throw new ArgumentException("The specified role is not supported.", nameof(newRole));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
-        UPDATE dbo.Users
-        SET Role = @Role
-        WHERE UserId = @UserId
-          AND IsDeleted = 0;";
+        const string sql = """
+            UPDATE dbo.Users
+            SET Role = @Role
+            WHERE UserId = @UserId
+              AND IsDeleted = 0;
+            """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, new
-        {
-            UserId = userId,
-            Role = allowedRoles.First(
-                role => string.Equals(
-                    role,
-                    newRole,
-                    StringComparison.OrdinalIgnoreCase))
-        });
+        int rowsAffected = await connection.ExecuteAsync(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    UserId = userId,
+                    Role = allowedRoles.First(role => string.Equals(role, newRole, StringComparison.OrdinalIgnoreCase))
+                },
+                cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
 
-    public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive)
+    public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(
+        long userId,
+        bool isActive,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
@@ -352,10 +360,14 @@ public class UserRepository : IUserRepository
                 WHERE UserId = @UserId
                   AND IsDeleted = 0;
                 """,
-            updateParams: new { UserId = userId, IsActive = isActive });
+            updateParams: new { UserId = userId, IsActive = isActive },
+            cancellationToken: cancellationToken);
     }
 
-    public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole)
+    public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(
+        long userId,
+        string newRole,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
         ArgumentException.ThrowIfNullOrWhiteSpace(newRole);
@@ -374,174 +386,164 @@ public class UserRepository : IUserRepository
                 WHERE UserId = @UserId
                   AND IsDeleted = 0;
                 """,
-            updateParams: new { UserId = userId, Role = canonicalRole });
+            updateParams: new { UserId = userId, Role = canonicalRole },
+            cancellationToken: cancellationToken);
     }
 
-    /// <summary>
-    /// Updates the password hash of a non-deleted, active user.
-    /// The supplied password value must already be securely hashed.
-    /// </summary>
-    public async Task<bool> UpdatePasswordAsync(long userId,string newPasswordHash)
+    public async Task<bool> UpdatePasswordAsync(
+        long userId,
+        string newPasswordHash,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
         ArgumentException.ThrowIfNullOrWhiteSpace(newPasswordHash);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             UPDATE dbo.Users
             SET PasswordHash = @PasswordHash
             WHERE UserId = @UserId
               AND IsDeleted = 0
-              AND IsActive = 1;";
+              AND IsActive = 1;
+            """;
 
         int rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new
-            {
-                UserId = userId,
-                PasswordHash = newPasswordHash
-            });
+            new CommandDefinition(
+                sql,
+                new { UserId = userId, PasswordHash = newPasswordHash },
+                cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
 
-    /// <summary>
-    /// Soft-deletes a user and removes their cart and saved addresses.
-    /// All changes are committed together or rolled back on failure.
-    /// Historical orders and reviews are preserved.
-    /// </summary>
-    public async Task<bool> SoftDeleteAsync(long userId)
+    public async Task<bool> SoftDeleteAsync(long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
         using var connection = _connectionFactory.CreateConnection();
-        connection.Open();
 
-        using var transaction = connection.BeginTransaction();
-
-        try
-        {
-            const string softDeleteSql = @"
-                UPDATE dbo.Users
-                SET IsDeleted = 1,
-                    DeletedAt = SYSUTCDATETIME()
-                WHERE UserId = @UserId
-                  AND IsDeleted = 0;";
-
-            int rowsAffected = await connection.ExecuteAsync(
-                softDeleteSql,
-                new { UserId = userId },
-                transaction);
-
-            if (rowsAffected == 0)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return false;
-            }
+                const string softDeleteSql = """
+                    UPDATE dbo.Users
+                    SET IsDeleted = 1,
+                        IsActive = 0,
+                        DeletedAt = SYSUTCDATETIME()
+                    WHERE UserId = @UserId
+                      AND IsDeleted = 0;
+                    """;
 
-            const string cleanupSql = @"
-                DELETE FROM dbo.Carts
-                WHERE UserId = @UserId;
+                int rowsAffected = await conn.ExecuteAsync(
+                    new CommandDefinition(softDeleteSql, new { UserId = userId }, transaction: transaction, cancellationToken: ct));
 
-                DELETE FROM dbo.Addresses
-                WHERE UserId = @UserId;";
+                if (rowsAffected == 0)
+                    return false;
 
-            await connection.ExecuteAsync(
-                cleanupSql,
-                new { UserId = userId },
-                transaction);
+                const string cleanupSql = """
+                    DELETE FROM dbo.CartItems
+                    WHERE CartId IN (
+                        SELECT CartId
+                        FROM dbo.Carts
+                        WHERE UserId = @UserId
+                    );
 
-            transaction.Commit();
+                    DELETE FROM dbo.Carts
+                    WHERE UserId = @UserId;
 
-            return true;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                    DELETE FROM dbo.Addresses
+                    WHERE UserId = @UserId;
+                    """;
+
+                await conn.ExecuteAsync(
+                    new CommandDefinition(cleanupSql, new { UserId = userId }, transaction: transaction, cancellationToken: ct));
+
+                return true;
+            },
+            cancellationToken);
     }
 
-
     public async Task<bool> RecordFailedLoginAttemptAsync(
-    long userId,
-    int maxAttempts,
-    int lockoutMinutes)
+        long userId,
+        int maxAttempts,
+        int lockoutMinutes,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lockoutMinutes);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
-        DECLARE @NowUtc DATETIME2(7) = SYSUTCDATETIME();
+            DECLARE @NowUtc DATETIME2(7) = SYSUTCDATETIME();
 
-        UPDATE u
-        SET
-            FailedLoginAttempts = nextState.Attempts,
-            LockoutEnd = CASE
-                WHEN nextState.Attempts >= @MaxAttempts
-                    THEN DATEADD(MINUTE, @LockoutMinutes, @NowUtc)
-                ELSE NULL
-            END
-        FROM dbo.Users AS u WITH (UPDLOCK, ROWLOCK)
-        CROSS APPLY
-        (
-            SELECT
-                CASE
-                    WHEN u.LockoutEnd IS NOT NULL
-                         AND u.LockoutEnd <= @NowUtc
-                        THEN 1
-                    ELSE u.FailedLoginAttempts + 1
-                END AS Attempts
-        ) AS nextState
-        WHERE u.UserId = @UserId
-          AND u.IsActive = 1
-          AND u.IsDeleted = 0
-          AND (
-                u.LockoutEnd IS NULL
-                OR u.LockoutEnd <= @NowUtc
-          );
-        """;
+            UPDATE u
+            SET
+                FailedLoginAttempts = nextState.Attempts,
+                LockoutEnd = CASE
+                    WHEN nextState.Attempts >= @MaxAttempts
+                        THEN DATEADD(MINUTE, @LockoutMinutes, @NowUtc)
+                    ELSE NULL
+                END
+            FROM dbo.Users AS u WITH (UPDLOCK, ROWLOCK)
+            CROSS APPLY
+            (
+                SELECT
+                    CASE
+                        WHEN u.LockoutEnd IS NOT NULL
+                             AND u.LockoutEnd <= @NowUtc
+                            THEN 1
+                        ELSE u.FailedLoginAttempts + 1
+                    END AS Attempts
+            ) AS nextState
+            WHERE u.UserId = @UserId
+              AND u.IsActive = 1
+              AND u.IsDeleted = 0
+              AND (
+                    u.LockoutEnd IS NULL
+                    OR u.LockoutEnd <= @NowUtc
+              );
+            """;
 
-        var affectedRows = await connection.ExecuteAsync(sql, new
-        {
-            UserId = userId,
-            MaxAttempts = maxAttempts,
-            LockoutMinutes = lockoutMinutes
-        });
+        var affectedRows = await connection.ExecuteAsync(
+            new CommandDefinition(
+                sql,
+                new { UserId = userId, MaxAttempts = maxAttempts, LockoutMinutes = lockoutMinutes },
+                cancellationToken: cancellationToken));
 
         return affectedRows > 0;
     }
 
-    public async Task<bool> ResetLoginAttemptsAsync(long userId)
+    public async Task<bool> ResetLoginAttemptsAsync(long userId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
-        DECLARE @NowUtc DATETIME2(7) = SYSUTCDATETIME();
+            DECLARE @NowUtc DATETIME2(7) = SYSUTCDATETIME();
 
-        UPDATE dbo.Users WITH (UPDLOCK, ROWLOCK)
-        SET
-            FailedLoginAttempts = 0,
-            LockoutEnd = NULL
-        WHERE UserId = @UserId
-          AND IsDeleted = 0
-          AND IsActive = 1
-          AND (
-                LockoutEnd IS NULL
-                OR LockoutEnd <= @NowUtc
-          );
-        """;
+            UPDATE dbo.Users WITH (UPDLOCK, ROWLOCK)
+            SET
+                FailedLoginAttempts = 0,
+                LockoutEnd = NULL
+            WHERE UserId = @UserId
+              AND IsDeleted = 0
+              AND IsActive = 1
+              AND (
+                    LockoutEnd IS NULL
+                    OR LockoutEnd <= @NowUtc
+              );
+            """;
 
-        var affectedRows = await connection.ExecuteAsync(sql, new
-        {
-            UserId = userId
-        });
+        var affectedRows = await connection.ExecuteAsync(
+            new CommandDefinition(sql, new { UserId = userId }, cancellationToken: cancellationToken));
 
         return affectedRows > 0;
     }
@@ -552,22 +554,12 @@ public class UserRepository : IUserRepository
             return null;
 
         if (user.LockoutEnd.HasValue)
-        {
-            user.LockoutEnd = DateTime.SpecifyKind(
-                user.LockoutEnd.Value,
-                DateTimeKind.Utc);
-        }
+            user.LockoutEnd = DateTime.SpecifyKind(user.LockoutEnd.Value, DateTimeKind.Utc);
 
         if (user.DeletedAt.HasValue)
-        {
-            user.DeletedAt = DateTime.SpecifyKind(
-                user.DeletedAt.Value,
-                DateTimeKind.Utc);
-        }
+            user.DeletedAt = DateTime.SpecifyKind(user.DeletedAt.Value, DateTimeKind.Utc);
 
-        user.CreatedAt = DateTime.SpecifyKind(
-            user.CreatedAt,
-            DateTimeKind.Utc);
+        user.CreatedAt = DateTime.SpecifyKind(user.CreatedAt, DateTimeKind.Utc);
 
         return user;
     }
@@ -576,71 +568,69 @@ public class UserRepository : IUserRepository
         long userId,
         Func<(string Role, bool IsActive), bool> wouldRemoveActiveAdmin,
         string updateSql,
-        object updateParams)
+        object updateParams,
+        CancellationToken cancellationToken)
     {
         using var connection = _connectionFactory.CreateConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync();
-        }
 
-        using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
-
-        try
-        {
-            const string selectTargetSql = """
-                SELECT Role, IsActive
-                FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
-                WHERE UserId = @UserId
-                  AND IsDeleted = 0;
-                """;
-
-            var target = await connection.QuerySingleOrDefaultAsync<(string Role, bool IsActive)?>(
-                selectTargetSql,
-                new { UserId = userId },
-                transaction);
-
-            if (target is null)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.ReadCommitted,
+            async (conn, transaction, ct) =>
             {
-                await transaction.RollbackAsync();
-                return UserAdminUpdateResult.NotFound;
-            }
-
-            if (wouldRemoveActiveAdmin(target.Value))
-            {
-                const string otherActiveAdminsSql = """
-                    SELECT COUNT(*)
-                    FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
-                    WHERE Role = 'Admin'
-                      AND IsActive = 1
-                      AND IsDeleted = 0
-                      AND UserId <> @UserId;
+                const string appLockSql = """
+                    DECLARE @lockResult INT;
+                    EXEC @lockResult = sp_getapplock
+                        @Resource = N'AdminLastActiveGuard',
+                        @LockMode = N'Exclusive',
+                        @LockOwner = N'Transaction',
+                        @LockTimeout = 10000;
+                    IF @lockResult < 0
+                        THROW 50001, 'Failed to acquire admin update lock.', 1;
                     """;
 
-                int otherActiveAdmins = await connection.ExecuteScalarAsync<int>(
-                    otherActiveAdminsSql,
-                    new { UserId = userId },
-                    transaction);
+                await conn.ExecuteAsync(
+                    new CommandDefinition(appLockSql, transaction: transaction, cancellationToken: ct));
 
-                if (otherActiveAdmins == 0)
+                const string selectTargetSql = """
+                    SELECT Role, IsActive
+                    FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
+                    WHERE UserId = @UserId
+                      AND IsDeleted = 0;
+                    """;
+
+                var target = await conn.QuerySingleOrDefaultAsync<(string Role, bool IsActive)?>(
+                    new CommandDefinition(selectTargetSql, new { UserId = userId }, transaction: transaction, cancellationToken: ct));
+
+                if (target is null)
+                    return UserAdminUpdateResult.NotFound;
+
+                if (wouldRemoveActiveAdmin(target.Value))
                 {
-                    await transaction.RollbackAsync();
-                    return UserAdminUpdateResult.LastAdminProtected;
+                    const string otherActiveAdminsSql = """
+                        SELECT COUNT(*)
+                        FROM dbo.Users WITH (UPDLOCK, HOLDLOCK)
+                        WHERE Role = 'Admin'
+                          AND IsActive = 1
+                          AND IsDeleted = 0
+                          AND UserId <> @UserId;
+                        """;
+
+                    int otherActiveAdmins = await conn.ExecuteScalarAsync<int>(
+                        new CommandDefinition(otherActiveAdminsSql, new { UserId = userId }, transaction: transaction, cancellationToken: ct));
+
+                    if (otherActiveAdmins == 0)
+                        return UserAdminUpdateResult.LastAdminProtected;
                 }
-            }
 
-            int updated = await connection.ExecuteAsync(updateSql, updateParams, transaction);
-            await transaction.CommitAsync();
+                int updated = await conn.ExecuteAsync(
+                    new CommandDefinition(updateSql, updateParams, transaction: transaction, cancellationToken: ct));
 
-            return updated > 0
-                ? UserAdminUpdateResult.Success
-                : UserAdminUpdateResult.NotFound;
-        }
-        catch
-        {
-            await transaction.RollbackAsync();
-            throw;
-        }
+                return updated > 0
+                    ? UserAdminUpdateResult.Success
+                    : UserAdminUpdateResult.NotFound;
+            },
+            cancellationToken);
     }
 
     private static string ResolveCanonicalRole(string newRole)
@@ -660,5 +650,4 @@ public class UserRepository : IUserRepository
             .Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal)
             .Replace("[", "\\[", StringComparison.Ordinal);
-
 }

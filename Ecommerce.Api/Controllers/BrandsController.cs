@@ -17,39 +17,58 @@ public class BrandsController : ControllerBase
         _brandService = brandService;
     }
 
-    // GET: api/Brands
+    /// <summary>
+    /// Admin-only listing of all non-deleted brands ordered by name (including inactive brands).
+    /// </summary>
+    [Authorize(Roles = "Admin")]
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<BrandDto>>> GetAll()
+    [ProducesResponseType(typeof(IEnumerable<BrandDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IEnumerable<BrandDto>>> GetAll(CancellationToken cancellationToken = default)
     {
-        var brands = await _brandService.GetAllAsync();
+        var brands = await _brandService.GetAllAsync(cancellationToken);
         return Ok(brands);
     }
 
-    // GET: api/Brands/active
+    /// <summary>
+    /// Returns all active, non-deleted brands ordered by name.
+    /// </summary>
     [HttpGet("active")]
-    public async Task<ActionResult<IEnumerable<BrandDto>>> GetAllActive()
+    [ProducesResponseType(typeof(IEnumerable<BrandDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<BrandDto>>> GetAllActive(CancellationToken cancellationToken = default)
     {
-        var brands = await _brandService.GetAllActiveAsync();
+        var brands = await _brandService.GetAllActiveAsync(cancellationToken);
         return Ok(brands);
     }
 
-    // GET: api/Brands/5
+    /// <summary>
+    /// Returns a brand by its identifier.
+    /// </summary>
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<BrandDto>> GetById(long id)
+    [ProducesResponseType(typeof(BrandDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<BrandDto>> GetById(long id, CancellationToken cancellationToken = default)
     {
-        var brand = await _brandService.GetByIdAsync(id);
+        var brand = await _brandService.GetByIdAsync(id, cancellationToken);
 
-        if (brand is null)
+        if (brand is null || (!brand.IsActive && !User.IsInRole("Admin")))
             return NotFound();
 
         return Ok(brand);
     }
 
-    // GET: api/Brands/slug/nike
+    /// <summary>
+    /// Returns an active brand by its URL slug.
+    /// </summary>
     [HttpGet("slug/{slug}")]
-    public async Task<ActionResult<BrandDto>> GetBySlug(string slug)
+    [ProducesResponseType(typeof(BrandDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<BrandDto>> GetBySlug(string slug, CancellationToken cancellationToken = default)
     {
-        var brand = await _brandService.GetBySlugAsync(slug);
+        var brand = await _brandService.GetBySlugAsync(slug, cancellationToken);
 
         if (brand is null)
             return NotFound();
@@ -57,12 +76,19 @@ public class BrandsController : ControllerBase
         return Ok(brand);
     }
 
-    // POST: api/Brands
+    /// <summary>
+    /// Admin-only endpoint to create a new brand.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPost]
-    public async Task<ActionResult<BrandDto>> Create(CreateBrandDto dto)
+    [ProducesResponseType(typeof(BrandDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BrandDto>> Create(CreateBrandDto dto, CancellationToken cancellationToken = default)
     {
-        var brand = await _brandService.CreateAsync(dto);
+        var brand = await _brandService.CreateAsync(dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetById),
@@ -70,12 +96,20 @@ public class BrandsController : ControllerBase
             brand);
     }
 
-    // PUT: api/Brands/5
+    /// <summary>
+    /// Admin-only endpoint to update an existing brand.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(long id, UpdateBrandDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Update(long id, UpdateBrandDto dto, CancellationToken cancellationToken = default)
     {
-        bool updated = await _brandService.UpdateAsync(id, dto);
+        bool updated = await _brandService.UpdateAsync(id, dto, cancellationToken);
 
         if (!updated)
             return NotFound();
@@ -83,12 +117,19 @@ public class BrandsController : ControllerBase
         return NoContent();
     }
 
-    // DELETE: api/Brands/5
+    /// <summary>
+    /// Admin-only endpoint to soft-delete a brand.
+    /// </summary>
     [Authorize(Roles = "Admin")]
     [HttpDelete("{id:long}")]
-    public async Task<IActionResult> Delete(long id)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken = default)
     {
-        bool deleted = await _brandService.DeleteAsync(id);
+        bool deleted = await _brandService.DeleteAsync(id, cancellationToken);
 
         if (!deleted)
             return NotFound();

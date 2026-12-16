@@ -1,9 +1,17 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
+using Microsoft.Data.SqlClient;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
+
 public class CouponRepository : ICouponRepository
 {
     private readonly IDbConnectionFactory _connectionFactory;
@@ -13,9 +21,10 @@ public class CouponRepository : ICouponRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<Coupon?> GetByIdAsync(long couponId)
+    public async Task<Coupon?> GetByIdAsync(long couponId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CouponId, Code, DiscountType, DiscountValue, MinOrderAmount,
@@ -25,36 +34,35 @@ public class CouponRepository : ICouponRepository
             """;
 
         var coupon = await connection.QuerySingleOrDefaultAsync<Coupon>(
-      sql,
-      new { CouponId = couponId });
+            new CommandDefinition(sql, new { CouponId = couponId }, cancellationToken: cancellationToken));
 
         return NormalizeUtc(coupon);
     }
 
-    public async Task<Coupon?> GetByCodeAsync(string code)
+    public async Task<Coupon?> GetByCodeAsync(string code, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
-        SELECT CouponId, Code, DiscountType, DiscountValue, MinOrderAmount,
-               MaxDiscountAmount, StartsAt, ExpiresAt, UsageLimit, IsActive
-        FROM dbo.Coupons
-        WHERE Code = @Code;
-        """;
+            SELECT CouponId, Code, DiscountType, DiscountValue, MinOrderAmount,
+                   MaxDiscountAmount, StartsAt, ExpiresAt, UsageLimit, IsActive
+            FROM dbo.Coupons
+            WHERE Code = @Code;
+            """;
 
         var coupon = await connection.QuerySingleOrDefaultAsync<Coupon>(
-            sql,
-            new { Code = code.Trim() }
-        );
+            new CommandDefinition(sql, new { Code = code.Trim() }, cancellationToken: cancellationToken));
 
         return NormalizeUtc(coupon);
     }
 
-    public async Task<IEnumerable<Coupon>> GetAllAsync()
+    public async Task<IEnumerable<Coupon>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CouponId, Code, DiscountType, DiscountValue, MinOrderAmount,
@@ -63,14 +71,16 @@ public class CouponRepository : ICouponRepository
             ORDER BY CouponId DESC;
             """;
 
-        var coupons = await connection.QueryAsync<Coupon>(sql);
+        var coupons = await connection.QueryAsync<Coupon>(
+            new CommandDefinition(sql, cancellationToken: cancellationToken));
 
         return coupons.Select(coupon => NormalizeUtc(coupon)!);
     }
 
-    public async Task<int> GetUsageCountAsync(long couponId)
+    public async Task<int> GetUsageCountAsync(long couponId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT COUNT(1)
@@ -80,15 +90,18 @@ public class CouponRepository : ICouponRepository
             """;
 
         return await connection.ExecuteScalarAsync<int>(
-            sql,
-            new { CouponId = couponId });
+            new CommandDefinition(sql, new { CouponId = couponId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<bool> ExistsByCodeAsync(string code,long? excludeCouponId = null)
+    public async Task<bool> ExistsByCodeAsync(
+        string code,
+        long? excludeCouponId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CAST(
@@ -104,20 +117,16 @@ public class CouponRepository : ICouponRepository
             """;
 
         return await connection.ExecuteScalarAsync<bool>(
-            sql,
-            new
-            {
-                Code = code.Trim(),
-                ExcludeCouponId = excludeCouponId
-            });
+            new CommandDefinition(sql, new { Code = code.Trim(), ExcludeCouponId = excludeCouponId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<long> CreateAsync(Coupon coupon)
+    public async Task<long> CreateAsync(Coupon coupon, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(coupon);
         ArgumentException.ThrowIfNullOrWhiteSpace(coupon.Code);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             INSERT INTO dbo.Coupons (
@@ -135,15 +144,24 @@ public class CouponRepository : ICouponRepository
         coupon.Code = coupon.Code.Trim();
         EnsureUtc(coupon);
 
-        return await connection.ExecuteScalarAsync<long>(sql, coupon);
+        try
+        {
+            return await connection.ExecuteScalarAsync<long>(
+                new CommandDefinition(sql, coupon, cancellationToken: cancellationToken));
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A coupon with this code already exists.");
+        }
     }
 
-    public async Task<bool> UpdateAsync(Coupon coupon)
+    public async Task<bool> UpdateAsync(Coupon coupon, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(coupon);
         ArgumentException.ThrowIfNullOrWhiteSpace(coupon.Code);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Coupons
@@ -162,14 +180,23 @@ public class CouponRepository : ICouponRepository
         coupon.Code = coupon.Code.Trim();
         EnsureUtc(coupon);
 
-        var rowsAffected = await connection.ExecuteAsync(sql, coupon);
+        try
+        {
+            var rowsAffected = await connection.ExecuteAsync(
+                new CommandDefinition(sql, coupon, cancellationToken: cancellationToken));
 
-        return rowsAffected > 0;
+            return rowsAffected > 0;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A coupon with this code already exists.");
+        }
     }
 
-    public async Task<bool> DeleteAsync(long couponId)
+    public async Task<bool> DeleteAsync(long couponId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             DELETE FROM dbo.Coupons
@@ -182,8 +209,7 @@ public class CouponRepository : ICouponRepository
             """;
 
         var rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new { CouponId = couponId });
+            new CommandDefinition(sql, new { CouponId = couponId }, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
@@ -213,5 +239,4 @@ public class CouponRepository : ICouponRepository
                 "Coupon dates must be provided in UTC.");
         }
     }
-
 }

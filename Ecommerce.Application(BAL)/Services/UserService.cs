@@ -1,3 +1,7 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using BCrypt.Net;
 using Ecommerce.Application_BAL_.DTOs.Common;
 using Ecommerce.Application_BAL_.DTOs.Users;
@@ -26,16 +30,21 @@ public class UserService : IUserService
             ?? throw new ArgumentNullException(nameof(userRepository));
     }
 
-    public async Task<UserProfileDto> GetMyProfileAsync(long userId)
+    public async Task<UserProfileDto> GetMyProfileAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new UnauthorizedException("Invalid user identity.");
 
-        var user = await RequireActiveUserAsync(userId);
+        var user = await RequireActiveUserAsync(userId, cancellationToken);
         return MapToProfileDto(user);
     }
 
-    public async Task<UserProfileDto> UpdateMyProfileAsync(long userId, UpdateUserProfileDto dto)
+    public async Task<UserProfileDto> UpdateMyProfileAsync(
+        long userId,
+        UpdateUserProfileDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new UnauthorizedException("Invalid user identity.");
@@ -45,10 +54,10 @@ public class UserService : IUserService
         var fullName = UserInputValidator.NormalizeAndValidateFullName(dto.FullName);
         var email = UserInputValidator.NormalizeAndValidateEmail(dto.Email);
 
-        var user = await RequireActiveUserAsync(userId);
+        var user = await RequireActiveUserAsync(userId, cancellationToken);
 
         if (!string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase) &&
-            await _userRepository.EmailExistsAsync(email, excludeUserId: userId))
+            await _userRepository.EmailExistsAsync(email, excludeUserId: userId, cancellationToken: cancellationToken))
         {
             throw new ConflictException("An account with this email already exists.");
         }
@@ -56,15 +65,18 @@ public class UserService : IUserService
         user.FullName = fullName;
         user.Email = email;
 
-        bool updated = await _userRepository.UpdateProfileAsync(user);
+        bool updated = await _userRepository.UpdateProfileAsync(user, cancellationToken);
         if (!updated)
             throw new UnauthorizedException("User account is inactive or unavailable.");
 
-        var refreshed = await RequireActiveUserAsync(userId);
+        var refreshed = await RequireActiveUserAsync(userId, cancellationToken);
         return MapToProfileDto(refreshed);
     }
 
-    public async Task ChangeMyPasswordAsync(long userId, ChangePasswordDto dto)
+    public async Task ChangeMyPasswordAsync(
+        long userId,
+        ChangePasswordDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new UnauthorizedException("Invalid user identity.");
@@ -79,7 +91,7 @@ public class UserService : IUserService
         if (string.Equals(dto.NewPassword, dto.CurrentPassword, StringComparison.Ordinal))
             throw new ArgumentException("New password must be different from the current password.");
 
-        var user = await RequireActiveUserAsync(userId);
+        var user = await RequireActiveUserAsync(userId, cancellationToken);
 
         bool currentValid;
         try
@@ -95,7 +107,7 @@ public class UserService : IUserService
             throw new ValidationException("Current password is incorrect.");
 
         var newHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, BcryptWorkFactor);
-        bool updated = await _userRepository.UpdatePasswordAsync(userId, newHash);
+        bool updated = await _userRepository.UpdatePasswordAsync(userId, newHash, cancellationToken);
 
         if (!updated)
             throw new UnauthorizedException("User account is inactive or unavailable.");
@@ -106,7 +118,8 @@ public class UserService : IUserService
         bool? isActive = null,
         string? searchTerm = null,
         int pageNumber = DefaultPageNumber,
-        int pageSize = DefaultPageSize)
+        int pageSize = DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
         if (pageNumber < 1)
             throw new ArgumentException("Page number must be at least 1.");
@@ -130,7 +143,8 @@ public class UserService : IUserService
             isActive,
             normalizedSearch,
             pageNumber,
-            pageSize);
+            pageSize,
+            cancellationToken);
 
         int totalPages = totalCount == 0
             ? 0
@@ -146,19 +160,22 @@ public class UserService : IUserService
         };
     }
 
-    public async Task<AdminUserDto?> GetUserByIdForAdminAsync(long userId)
+    public async Task<AdminUserDto?> GetUserByIdForAdminAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new ArgumentException("Invalid user ID.");
 
-        var user = await _userRepository.GetByIdAsync(userId);
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
         return user is null || user.IsDeleted ? null : MapToAdminDto(user);
     }
 
     public async Task<bool> SetUserActiveStatusAsync(
         long actingAdminUserId,
         long targetUserId,
-        UpdateUserStatusDto dto)
+        UpdateUserStatusDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (actingAdminUserId <= 0)
             throw new UnauthorizedException("Invalid administrator identity.");
@@ -174,7 +191,10 @@ public class UserService : IUserService
         if (actingAdminUserId == targetUserId && !dto.IsActive.Value)
             throw new InvalidOperationException("Administrators cannot deactivate their own account.");
 
-        var result = await _userRepository.SetActiveStatusForAdminAsync(targetUserId, dto.IsActive.Value);
+        var result = await _userRepository.SetActiveStatusForAdminAsync(
+            targetUserId,
+            dto.IsActive.Value,
+            cancellationToken);
 
         return result switch
         {
@@ -189,7 +209,8 @@ public class UserService : IUserService
     public async Task<bool> UpdateUserRoleAsync(
         long actingAdminUserId,
         long targetUserId,
-        UpdateUserRoleDto dto)
+        UpdateUserRoleDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (actingAdminUserId <= 0)
             throw new UnauthorizedException("Invalid administrator identity.");
@@ -207,7 +228,10 @@ public class UserService : IUserService
             throw new InvalidOperationException("Administrators cannot remove their own Admin role.");
         }
 
-        var result = await _userRepository.UpdateRoleForAdminAsync(targetUserId, canonicalRole);
+        var result = await _userRepository.UpdateRoleForAdminAsync(
+            targetUserId,
+            canonicalRole,
+            cancellationToken);
 
         return result switch
         {
@@ -219,9 +243,9 @@ public class UserService : IUserService
         };
     }
 
-    private async Task<User> RequireActiveUserAsync(long userId)
+    private async Task<User> RequireActiveUserAsync(long userId, CancellationToken cancellationToken)
     {
-        var user = await _userRepository.GetByIdAsync(userId);
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
         if (user is null || user.IsDeleted || !user.IsActive)
             throw new UnauthorizedException("User account is inactive or unavailable.");
 

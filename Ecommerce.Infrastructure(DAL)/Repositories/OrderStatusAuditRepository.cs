@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
@@ -19,15 +23,15 @@ public class OrderStatusAuditRepository : IOrderStatusAuditRepository
             ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    /// <summary>
-    /// Returns all audit records for the given order, newest first.
-    /// </summary>
-    public async Task<IEnumerable<OrderStatusAuditLog>> GetByOrderIdAsync(long orderId)
+    public async Task<IEnumerable<OrderStatusAuditLog>> GetByOrderIdAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT
@@ -45,6 +49,6 @@ public class OrderStatusAuditRepository : IOrderStatusAuditRepository
             """;
 
         return await connection.QueryAsync<OrderStatusAuditLog>(
-            sql, new { OrderId = orderId });
+            new CommandDefinition(sql, new { OrderId = orderId }, cancellationToken: cancellationToken));
     }
 }

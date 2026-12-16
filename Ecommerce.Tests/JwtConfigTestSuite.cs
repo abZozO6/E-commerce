@@ -640,21 +640,21 @@ internal static class JwtConfigTestSuite
         public void SetRole(long id, string role) => _users[id].Role = role;
         public void Deactivate(long id) => _users[id].IsActive = false;
 
-        public Task<User?> GetByIdAsync(long userId) =>
+        public Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default) =>
             Task.FromResult(_users.TryGetValue(userId, out var u) && !u.IsDeleted ? u : null);
 
-        public Task<User?> GetByEmailAsync(string email) => throw new NotImplementedException();
-        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false) => throw new NotImplementedException();
-        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12) => throw new NotImplementedException();
-        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null) => throw new NotImplementedException();
-        public Task<long> CreateAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateProfileAsync(User user) => throw new NotImplementedException();
-        public Task<bool> UpdateRoleAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive) => throw new NotImplementedException();
-        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole) => throw new NotImplementedException();
-        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash) => throw new NotImplementedException();
-        public Task<bool> SoftDeleteAsync(long userId) => throw new NotImplementedException();
-        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes) => throw new NotImplementedException();
-        public Task<bool> ResetLoginAttemptsAsync(long userId) => throw new NotImplementedException();
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<User>> GetAllAsync(bool includeDeleted = false, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(IReadOnlyList<User> Items, int TotalCount)> GetPagedAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> EmailExistsAsync(string email, long? excludeUserId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateProfileAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateRoleAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> SetActiveStatusForAdminAsync(long userId, bool isActive, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserAdminUpdateResult> UpdateRoleForAdminAsync(long userId, string newRole, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdatePasswordAsync(long userId, string newPasswordHash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SoftDeleteAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> RecordFailedLoginAttemptAsync(long userId, int maxAttempts, int lockoutMinutes, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ResetLoginAttemptsAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

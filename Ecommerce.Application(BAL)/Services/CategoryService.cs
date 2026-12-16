@@ -1,4 +1,8 @@
-﻿
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Ecommerce.Application_BAL_.DTOs.Categories;
 using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
@@ -16,64 +20,65 @@ public class CategoryService : ICategoryService
         _categoryRepository = categoryRepository;
     }
 
-    public async Task<IEnumerable<CategoryDto>> GetAllActiveAsync()
+    public async Task<IEnumerable<CategoryDto>> GetAllActiveAsync(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryRepository.GetAllActiveAsync();
+        var categories = await _categoryRepository.GetAllActiveAsync(cancellationToken);
 
         return categories.Select(MapToDto);
     }
 
-    public async Task<IEnumerable<CategoryDto>> GetAllAsync()
+    public async Task<IEnumerable<CategoryDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryRepository.GetAllAsync();
+        var categories = await _categoryRepository.GetAllAsync(cancellationToken);
 
         return categories.Select(MapToDto);
     }
 
-    public async Task<IEnumerable<CategoryDto>> GetRootCategoriesAsync()
+    public async Task<IEnumerable<CategoryDto>> GetRootCategoriesAsync(CancellationToken cancellationToken = default)
     {
-        var categories = await _categoryRepository.GetRootCategoriesAsync();
+        var categories = await _categoryRepository.GetRootCategoriesAsync(cancellationToken);
 
         return categories.Select(MapToDto);
     }
 
-    public async Task<IEnumerable<CategoryDto>> GetSubCategoriesAsync(long parentCategoryId)
+    public async Task<IEnumerable<CategoryDto>> GetSubCategoriesAsync(
+        long parentCategoryId,
+        CancellationToken cancellationToken = default)
     {
         if (parentCategoryId <= 0)
             throw new ArgumentException("Invalid parent category ID.");
 
-        var parent = await _categoryRepository.GetByIdAsync(parentCategoryId);
+        var parent = await _categoryRepository.GetByIdAsync(parentCategoryId, cancellationToken);
 
         if (parent is null)
             throw new KeyNotFoundException("Parent category was not found.");
 
-        var categories =
-            await _categoryRepository.GetSubCategoriesAsync(parentCategoryId);
+        var categories = await _categoryRepository.GetSubCategoriesAsync(parentCategoryId, cancellationToken);
 
         return categories.Select(MapToDto);
     }
 
-    public async Task<CategoryDto?> GetByIdAsync(long categoryId)
+    public async Task<CategoryDto?> GetByIdAsync(long categoryId, CancellationToken cancellationToken = default)
     {
         if (categoryId <= 0)
             throw new ArgumentException("Invalid category ID.");
 
-        var category = await _categoryRepository.GetByIdAsync(categoryId);
+        var category = await _categoryRepository.GetByIdAsync(categoryId, cancellationToken);
 
         return category is null ? null : MapToDto(category);
     }
 
-    public async Task<CategoryDto?> GetBySlugAsync(string slug)
+    public async Task<CategoryDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(slug))
             throw new ArgumentException("Slug is required.");
 
-        var category =await _categoryRepository.GetBySlugAsync(slug.Trim());
+        var category = await _categoryRepository.GetBySlugAsync(slug.Trim(), cancellationToken);
 
         return category is null ? null : MapToDto(category);
     }
 
-    public async Task<CategoryDto> CreateAsync(CreateCategoryDto dto)
+    public async Task<CategoryDto> CreateAsync(CreateCategoryDto dto, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dto);
 
@@ -81,20 +86,14 @@ public class CategoryService : ICategoryService
         string slug = SlugGenerator.Generate(name);
 
         if (slug.Length > 120)
-        {
-            throw new ArgumentException(
-                "Category slug cannot exceed 120 characters.");
-        }
+            throw new ArgumentException("Category slug cannot exceed 120 characters.");
 
-        await ValidateParentCategoryAsync(dto.ParentCategoryId);
+        await ValidateParentCategoryAsync(dto.ParentCategoryId, cancellationToken: cancellationToken);
 
-        bool slugExists = await _categoryRepository.ExistsBySlugAsync(slug);
+        bool slugExists = await _categoryRepository.ExistsBySlugAsync(slug, cancellationToken: cancellationToken);
 
         if (slugExists)
-        {
-            throw new InvalidOperationException(
-                "A category with the same slug already exists.");
-        }
+            throw new InvalidOperationException("A category with the same slug already exists.");
 
         var category = new Category
         {
@@ -105,22 +104,20 @@ public class CategoryService : ICategoryService
             IsDeleted = false
         };
 
-        long categoryId =
-            await _categoryRepository.CreateAsync(category);
+        long categoryId = await _categoryRepository.CreateAsync(category, cancellationToken);
 
-        var createdCategory =
-            await _categoryRepository.GetByIdAsync(categoryId);
+        var createdCategory = await _categoryRepository.GetByIdAsync(categoryId, cancellationToken);
 
         if (createdCategory is null)
-        {
-            throw new InvalidOperationException(
-                "Category was created but could not be retrieved.");
-        }
+            throw new InvalidOperationException("Category was created but could not be retrieved.");
 
         return MapToDto(createdCategory);
     }
 
-    public async Task<bool> UpdateAsync(long categoryId,UpdateCategoryDto dto)
+    public async Task<bool> UpdateAsync(
+        long categoryId,
+        UpdateCategoryDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (categoryId <= 0)
             throw new ArgumentException("Invalid category ID.");
@@ -129,58 +126,55 @@ public class CategoryService : ICategoryService
 
         string name = ValidateAndNormalizeName(dto.Name);
 
-        var existingCategory = await _categoryRepository.GetByIdAsync(categoryId);
+        var existingCategory = await _categoryRepository.GetByIdAsync(categoryId, cancellationToken);
 
         if (existingCategory is null)
             return false;
 
-        await ValidateParentCategoryAsync( dto.ParentCategoryId,categoryId);
+        await ValidateParentCategoryAsync(dto.ParentCategoryId, categoryId, cancellationToken);
 
-        var allCategories = await _categoryRepository.GetAllAsync();
+        var allCategories = await _categoryRepository.GetAllAsync(cancellationToken);
 
-        if (WouldCreateCircularReference(categoryId,dto.ParentCategoryId,allCategories))
-        {
+        if (WouldCreateCircularReference(categoryId, dto.ParentCategoryId, allCategories))
             throw new InvalidOperationException("A category cannot be moved under one of its descendants.");
-        }
 
-        // Preserve the existing slug to avoid breaking URLs.
         string slug = existingCategory.Slug;
 
         existingCategory.Name = name;
         existingCategory.ParentCategoryId = dto.ParentCategoryId;
         existingCategory.IsActive = dto.IsActive;
-
-        // Slug remains unchanged.
         existingCategory.Slug = slug;
 
-        return await _categoryRepository.UpdateAsync(existingCategory);
+        return await _categoryRepository.UpdateAsync(existingCategory, cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(long categoryId)
+    public async Task<bool> DeleteAsync(long categoryId, CancellationToken cancellationToken = default)
     {
         if (categoryId <= 0)
             throw new ArgumentException("Invalid category ID.");
 
-        var category =await _categoryRepository.GetByIdAsync(categoryId);
+        var category = await _categoryRepository.GetByIdAsync(categoryId, cancellationToken);
 
         if (category is null)
             return false;
 
-        var allCategories = await _categoryRepository.GetAllAsync();
+        var allCategories = await _categoryRepository.GetAllAsync(cancellationToken);
 
         bool hasSubCategories = allCategories.Any(c => c.ParentCategoryId == categoryId);
 
         if (hasSubCategories)
         {
             throw new InvalidOperationException(
-                "Cannot delete a category that has subcategories. " +
-                "Delete or move its subcategories first.");
+                "Cannot delete a category that has subcategories. Delete or move its subcategories first.");
         }
 
-        return await _categoryRepository.DeleteAsync(categoryId);
+        return await _categoryRepository.DeleteAsync(categoryId, cancellationToken);
     }
 
-    private async Task ValidateParentCategoryAsync(long? parentCategoryId,long? currentCategoryId = null)
+    private async Task ValidateParentCategoryAsync(
+        long? parentCategoryId,
+        long? currentCategoryId = null,
+        CancellationToken cancellationToken = default)
     {
         if (parentCategoryId is null)
             return;
@@ -189,41 +183,27 @@ public class CategoryService : ICategoryService
             throw new ArgumentException("Invalid parent category ID.");
 
         if (currentCategoryId == parentCategoryId)
-        {
-            throw new InvalidOperationException(
-                "Category cannot be its own parent.");
-        }
+            throw new InvalidOperationException("Category cannot be its own parent.");
 
-        var parent =
-            await _categoryRepository.GetByIdAsync(parentCategoryId.Value);
+        var parent = await _categoryRepository.GetByIdAsync(parentCategoryId.Value, cancellationToken);
 
         if (parent is null)
-        {
-            throw new KeyNotFoundException(
-                "Parent category was not found.");
-        }
+            throw new KeyNotFoundException("Parent category was not found.");
 
         if (!parent.IsActive)
-        {
-            throw new InvalidOperationException(
-                "Cannot use an inactive category as a parent.");
-        }
+            throw new InvalidOperationException("Cannot use an inactive category as a parent.");
     }
 
-    // for bad senrio to avoid  CircularReference
     private static bool WouldCreateCircularReference(
-     long categoryId,
-     long? newParentCategoryId,
-     IEnumerable<Category> allCategories)
+        long categoryId,
+        long? newParentCategoryId,
+        IEnumerable<Category> allCategories)
     {
         if (newParentCategoryId is null)
             return false;
 
-        var categories = allCategories.ToDictionary(
-            c => c.CategoryId);
-
+        var categories = allCategories.ToDictionary(c => c.CategoryId);
         var visited = new HashSet<long>();
-
         long currentParentId = newParentCategoryId.Value;
 
         while (true)
@@ -231,12 +211,8 @@ public class CategoryService : ICategoryService
             if (currentParentId == categoryId)
                 return true;
 
-            // Detect an existing circular reference.
             if (!visited.Add(currentParentId))
-            {
-                throw new InvalidOperationException(
-                    "Circular reference detected in existing categories.");
-            }
+                throw new InvalidOperationException("Circular reference detected in existing categories.");
 
             if (!categories.TryGetValue(currentParentId, out var parent))
                 return false;
@@ -256,10 +232,7 @@ public class CategoryService : ICategoryService
         name = name.Trim();
 
         if (name.Length > 100)
-        {
-            throw new ArgumentException(
-                "Category name cannot exceed 100 characters.");
-        }
+            throw new ArgumentException("Category name cannot exceed 100 characters.");
 
         return name;
     }

@@ -1,10 +1,12 @@
 
 using System.Globalization;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 
 using Ecommerce.API.Extensions;
+using Ecommerce.API.Health;
 using Ecommerce.API.Middleware;
 using Ecommerce.API.Options;
 using Ecommerce.API.Serialization;
@@ -16,6 +18,7 @@ using Ecommerce.Infrastructure;
 using Ecommerce.Infrastructure_DAL_.BackgroundServices;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 
@@ -51,21 +54,56 @@ builder.Services.AddConfiguredCors(builder.Configuration);
 // --------------------------------------------------
 
 builder.Services.AddApplication(builder.Configuration);
-builder.Services.AddInfrastructure();
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
 // --------------------------------------------------
 // Payment Expiration Background Service
 // --------------------------------------------------
 
-var expirationOptions = builder.Configuration
-    .GetSection(PaymentExpirationOptions.SectionName)
-    .Get<PaymentExpirationOptions>() ?? new PaymentExpirationOptions();
-expirationOptions.Validate();
-
-builder.Services.Configure<PaymentExpirationOptions>(
-    builder.Configuration.GetSection(PaymentExpirationOptions.SectionName));
-
 builder.Services.AddHostedService<PaymentExpirationService>();
+
+// --------------------------------------------------
+// Health Checks & Forwarded Headers
+// --------------------------------------------------
+
+builder.Services.AddHealthChecks()
+    .AddCheck<SqlConnectionHealthCheck>("database");
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Clear();
+    options.KnownNetworks.Clear();
+    options.ForwardLimit = 1;
+
+    var knownProxies = builder.Configuration
+        .GetSection("ForwardedHeaders:KnownProxies")
+        .Get<string[]>() ?? [];
+
+    foreach (var proxy in knownProxies)
+    {
+        if (!string.IsNullOrWhiteSpace(proxy) && IPAddress.TryParse(proxy.Trim(), out var ip))
+            options.KnownProxies.Add(ip);
+    }
+
+    var knownNetworks = builder.Configuration
+        .GetSection("ForwardedHeaders:KnownNetworks")
+        .Get<string[]>() ?? [];
+
+    foreach (var cidr in knownNetworks)
+    {
+        if (string.IsNullOrWhiteSpace(cidr))
+            continue;
+
+        var parts = cidr.Trim().Split('/', 2);
+        if (parts.Length == 2 &&
+            IPAddress.TryParse(parts[0], out var prefix) &&
+            int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var prefixLen))
+        {
+            options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(prefix, prefixLen));
+        }
+    }
+});
 
 // --------------------------------------------------
 // Rate Limiting
@@ -131,6 +169,7 @@ builder.Services.AddRateLimiter(options =>
     options.OnRejected = async (context, cancellationToken) =>
     {
         var response = context.HttpContext.Response;
+        response.StatusCode = StatusCodes.Status429TooManyRequests;
 
         if (context.Lease.TryGetMetadata(
                 MetadataName.RetryAfter,
@@ -141,19 +180,27 @@ builder.Services.AddRateLimiter(options =>
                     .ToString(CultureInfo.InvariantCulture);
         }
 
+        var problemDetails = new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Too Many Requests",
+            Detail = "Too many requests. Please try again later.",
+            Instance = context.HttpContext.Request.Path,
+            Type = "https://tools.ietf.org/html/rfc6585#section-4"
+        };
+
         await response.WriteAsJsonAsync(
-            new
-            {
-                status = StatusCodes.Status429TooManyRequests,
-                message = "Too many requests. Please try again later."
-            },
-            cancellationToken);
+            problemDetails,
+            options: null,
+            contentType: "application/problem+json",
+            cancellationToken: cancellationToken);
     };
 
     options.AddPolicy("CouponValidation", httpContext =>
     RateLimitPartition.GetFixedWindowLimiter(
-        partitionKey:
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        partitionKey: httpContext.User.TryGetAuthenticatedUserId(out var couponUserId)
+            ? $"coupon:user:{couponUserId}"
+            : $"coupon:ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
         factory: _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
@@ -232,7 +279,7 @@ builder.Services.AddAuthentication(options =>
             Ecommerce.Core.Entities.User? user;
             try
             {
-                user = await userRepository.GetByIdAsync(userId);
+                user = await userRepository.GetByIdAsync(userId, context.HttpContext.RequestAborted);
             }
             catch (Exception ex)
             {
@@ -363,18 +410,21 @@ if (app.Environment.IsDevelopment())
 // Middleware Pipeline
 // --------------------------------------------------
 
+app.UseForwardedHeaders();
+
 app.UseHttpsRedirection();
 
 app.UseRouting();
 
 app.UseCors(CorsSettings.PolicyName);
 
-// Rate Limiting must run before authentication.
-app.UseRateLimiter();
-
+// Authentication must run before rate limiting so user-partitioned policies (e.g. CouponValidation) see httpContext.User.
 app.UseAuthentication();
+
+app.UseRateLimiter();
 app.UseAuthorization();
 
+app.MapHealthChecks("/health").AllowAnonymous();
 app.MapControllers();
 
 app.Run();

@@ -1,6 +1,13 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Enums;
+using Ecommerce.Core.Helpers;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
 
@@ -15,50 +22,194 @@ public class OrderRepository : IOrderRepository
         _connectionFactory = connectionFactory
             ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
-    /// <summary>
-    /// Retrieves an order by its unique identifier.
-    /// Returns null if the order does not exist.
-    /// </summary>
-    public async Task<Order?> GetByIdAsync(long orderId)
+
+    public async Task<Order?> GetByIdAsync(long orderId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(orderId);
 
         using var connection = _connectionFactory.CreateConnection();
-
-        const string sql = """
-        SELECT OrderId, OrderNumber, UserId, CouponId,
-               Status, PaymentStatus, PaymentMethod, Subtotal,
-               DiscountAmount, ShippingCost, TotalAmount,
-               ShippingFullName, ShippingPhone, ShippingCity,
-               ShippingStreet, ShippingBuildingDetails, CreatedAt
-        FROM dbo.Orders
-        WHERE OrderId = @OrderId;
-        """;
-
-        return await connection.QuerySingleOrDefaultAsync<Order>(
-            sql,
-            new { OrderId = orderId });
-    }
-
-    public async Task<IEnumerable<Order>> GetByUserIdAsync(long userId)
-    {
-        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT OrderId, OrderNumber, UserId, CouponId,
-            Status, PaymentStatus, PaymentMethod, Subtotal,
-            DiscountAmount, ShippingCost, TotalAmount,
-            ShippingFullName, ShippingPhone, ShippingCity,
-            ShippingStreet, ShippingBuildingDetails, CreatedAt
+                   Status, PaymentStatus, PaymentMethod, Subtotal,
+                   DiscountAmount, ShippingCost, TotalAmount,
+                   ShippingFullName, ShippingPhone, ShippingCity,
+                   ShippingStreet, ShippingBuildingDetails, CreatedAt
+            FROM dbo.Orders
+            WHERE OrderId = @OrderId;
+            """;
+
+        return await connection.QuerySingleOrDefaultAsync<Order>(
+            new CommandDefinition(sql, new { OrderId = orderId }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<IEnumerable<Order>> GetByUserIdAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        const string sql = """
+            SELECT OrderId, OrderNumber, UserId, CouponId,
+                   Status, PaymentStatus, PaymentMethod, Subtotal,
+                   DiscountAmount, ShippingCost, TotalAmount,
+                   ShippingFullName, ShippingPhone, ShippingCity,
+                   ShippingStreet, ShippingBuildingDetails, CreatedAt
             FROM dbo.Orders
             WHERE UserId = @UserId
             ORDER BY CreatedAt DESC;
             """;
 
-        return await connection.QueryAsync<Order>(sql, new { UserId = userId });
+        return await connection.QueryAsync<Order>(
+            new CommandDefinition(sql, new { UserId = userId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<Order>> GetAllAsync(string? status = null)
+    public async Task<(IReadOnlyList<Order> Items, int TotalCount)> GetPagedByUserIdAsync(
+        long userId,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
+
+        if (pageSize is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 100.");
+
+        long offset = (long)(pageNumber - 1) * pageSize;
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        const string sql = """
+            SELECT COUNT(*)
+            FROM dbo.Orders
+            WHERE UserId = @UserId;
+
+            SELECT OrderId, OrderNumber, UserId, CouponId,
+                   Status, PaymentStatus, PaymentMethod, Subtotal,
+                   DiscountAmount, ShippingCost, TotalAmount,
+                   ShippingFullName, ShippingPhone, ShippingCity,
+                   ShippingStreet, ShippingBuildingDetails, CreatedAt
+            FROM dbo.Orders
+            WHERE UserId = @UserId
+            ORDER BY CreatedAt DESC, OrderId DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new { UserId = userId, Offset = offset, PageSize = pageSize },
+                cancellationToken: cancellationToken));
+
+        int totalCount = await grid.ReadSingleAsync<int>();
+        var items = (await grid.ReadAsync<Order>()).AsList();
+        return (items, totalCount);
+    }
+
+    public async Task<IEnumerable<Order>> GetAllAsync(
+        string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedStatus = NormalizeOptionalStatusFilter(status);
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        if (normalizedStatus is null)
+        {
+            const string unfilteredSql = """
+                SELECT OrderId, OrderNumber, UserId, CouponId,
+                       Status, PaymentStatus, PaymentMethod, Subtotal,
+                       DiscountAmount, ShippingCost, TotalAmount,
+                       ShippingFullName, ShippingPhone, ShippingCity,
+                       ShippingStreet, ShippingBuildingDetails, CreatedAt
+                FROM dbo.Orders
+                ORDER BY CreatedAt DESC, OrderId DESC;
+                """;
+
+            return await connection.QueryAsync<Order>(
+                new CommandDefinition(unfilteredSql, cancellationToken: cancellationToken));
+        }
+
+        const string filteredSql = """
+            SELECT OrderId, OrderNumber, UserId, CouponId,
+                   Status, PaymentStatus, PaymentMethod, Subtotal,
+                   DiscountAmount, ShippingCost, TotalAmount,
+                   ShippingFullName, ShippingPhone, ShippingCity,
+                   ShippingStreet, ShippingBuildingDetails, CreatedAt
+            FROM dbo.Orders
+            WHERE Status = @Status
+            ORDER BY CreatedAt DESC, OrderId DESC;
+            """;
+
+        return await connection.QueryAsync<Order>(
+            new CommandDefinition(filteredSql, new { Status = normalizedStatus }, cancellationToken: cancellationToken));
+    }
+
+    public async Task<(IReadOnlyList<Order> Items, int TotalCount)> GetPagedAllAsync(
+        string? status,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageNumber), "Page number must be at least 1.");
+
+        if (pageSize is < 1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(pageSize), "Page size must be between 1 and 100.");
+
+        var normalizedStatus = NormalizeOptionalStatusFilter(status);
+        long offset = (long)(pageNumber - 1) * pageSize;
+
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        string sql = normalizedStatus is null
+            ? """
+              SELECT COUNT(*)
+              FROM dbo.Orders;
+
+              SELECT OrderId, OrderNumber, UserId, CouponId,
+                     Status, PaymentStatus, PaymentMethod, Subtotal,
+                     DiscountAmount, ShippingCost, TotalAmount,
+                     ShippingFullName, ShippingPhone, ShippingCity,
+                     ShippingStreet, ShippingBuildingDetails, CreatedAt
+              FROM dbo.Orders
+              ORDER BY CreatedAt DESC, OrderId DESC
+              OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+              """
+            : """
+              SELECT COUNT(*)
+              FROM dbo.Orders
+              WHERE Status = @Status;
+
+              SELECT OrderId, OrderNumber, UserId, CouponId,
+                     Status, PaymentStatus, PaymentMethod, Subtotal,
+                     DiscountAmount, ShippingCost, TotalAmount,
+                     ShippingFullName, ShippingPhone, ShippingCity,
+                     ShippingStreet, ShippingBuildingDetails, CreatedAt
+              FROM dbo.Orders
+              WHERE Status = @Status
+              ORDER BY CreatedAt DESC, OrderId DESC
+              OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+              """;
+
+        using var grid = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new { Status = normalizedStatus, Offset = offset, PageSize = pageSize },
+                cancellationToken: cancellationToken));
+
+        int totalCount = await grid.ReadSingleAsync<int>();
+        var items = (await grid.ReadAsync<Order>()).AsList();
+        return (items, totalCount);
+    }
+
+    private static string? NormalizeOptionalStatusFilter(string? status)
     {
         var normalizedStatus = string.IsNullOrWhiteSpace(status)
             ? null
@@ -67,34 +218,16 @@ public class OrderRepository : IOrderRepository
         if (normalizedStatus is not null && !IsAllowedStatus(normalizedStatus))
             throw new ArgumentException("Unsupported order status.", nameof(status));
 
-        using var connection = _connectionFactory.CreateConnection();
-
-        const string sql = """
-            SELECT OrderId, OrderNumber, UserId, CouponId,
-            Status, PaymentStatus, PaymentMethod, Subtotal,
-            DiscountAmount, ShippingCost, TotalAmount,
-            ShippingFullName, ShippingPhone, ShippingCity,
-            ShippingStreet, ShippingBuildingDetails, CreatedAt
-            FROM dbo.Orders
-            WHERE (@Status IS NULL OR Status = @Status)
-            ORDER BY CreatedAt DESC;
-            """;
-
-        return await connection.QueryAsync<Order>(
-            sql, new { Status = normalizedStatus });
+        return normalizedStatus;
     }
 
-    /// <summary>
-    /// Inserts an order header and returns its generated ID.
-    /// This method does not create order items or reserve stock, so checkout
-    /// should use CreateOrderWithTransactionAsync instead.
-    /// </summary>
-    public async Task<long> CreateAsync(Order order)
+    public async Task<long> CreateAsync(Order order, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(order);
         ValidateOrderHeader(order);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             INSERT INTO dbo.Orders (
@@ -111,19 +244,16 @@ public class OrderRepository : IOrderRepository
             SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
             """;
 
-        return await connection.ExecuteScalarAsync<long>(sql, order);
+        return await connection.ExecuteScalarAsync<long>(
+            new CommandDefinition(sql, order, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Creates an order and its items, validates current product data, reserves stock,
-    /// records inventory movements, and optionally clears the matching user's cart.
-    /// All database changes are committed together or rolled back together.
-    /// </summary>
     public async Task<long> CreateOrderWithTransactionAsync(
         Order order,
         IEnumerable<OrderItem> items,
         IDictionary<long, byte[]> productRowVersions,
-        long? cartIdToClear = null)
+        long? cartIdToClear = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(order);
         ArgumentNullException.ThrowIfNull(items);
@@ -148,57 +278,59 @@ public class OrderRepository : IOrderRepository
                 nameof(items));
 
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
-        try
-        {
-            // Lock and verify the cart, then ensure the submitted items match its current contents.
-            if (cartIdToClear.HasValue)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
             {
-                const string cartSql = """
-                    SELECT CartId
-                    FROM dbo.Carts WITH (UPDLOCK, HOLDLOCK)
-                    WHERE CartId = @CartId AND UserId = @UserId;
-                    """;
-
-                var ownedCartId = await connection.QuerySingleOrDefaultAsync<long?>(
-                    cartSql,
-                    new { CartId = cartIdToClear.Value, UserId = order.UserId },
-                    transaction);
-
-                if (!ownedCartId.HasValue)
-                    throw new InvalidOperationException(
-                        "The cart does not exist or does not belong to the order user.");
-
-                const string cartItemsSql = """
-                    SELECT ProductId, Quantity
-                    FROM dbo.CartItems WITH (UPDLOCK, HOLDLOCK)
-                    WHERE CartId = @CartId;
-                    """;
-
-                var cartItems = (await connection.QueryAsync<CartItemSnapshot>(
-                    cartItemsSql,
-                    new { CartId = cartIdToClear.Value },
-                    transaction)).ToDictionary(x => x.ProductId, x => x.Quantity);
-
-                var requestedQuantities = requestedItems.ToDictionary(x => x.ProductId, x => x.Quantity);
-
-                if (cartItems.Count != requestedQuantities.Count ||
-                    cartItems.Any(x => !requestedQuantities.TryGetValue(x.Key, out var quantity)
-                                       || quantity != x.Value))
+                if (cartIdToClear.HasValue)
                 {
-                    throw new InvalidOperationException(
-                        "The cart contents changed or do not match the requested order items. Refresh the cart and try again.");
+                    const string cartSql = """
+                        SELECT CartId
+                        FROM dbo.Carts WITH (UPDLOCK, HOLDLOCK)
+                        WHERE CartId = @CartId AND UserId = @UserId;
+                        """;
+
+                    var ownedCartId = await conn.QuerySingleOrDefaultAsync<long?>(
+                        new CommandDefinition(
+                            cartSql,
+                            new { CartId = cartIdToClear.Value, UserId = order.UserId },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    if (!ownedCartId.HasValue)
+                        throw new InvalidOperationException(
+                            "The cart does not exist or does not belong to the order user.");
+
+                    const string cartItemsSql = """
+                        SELECT ProductId, Quantity
+                        FROM dbo.CartItems WITH (UPDLOCK, HOLDLOCK)
+                        WHERE CartId = @CartId;
+                        """;
+
+                    var cartItems = (await conn.QueryAsync<CartItemSnapshot>(
+                        new CommandDefinition(
+                            cartItemsSql,
+                            new { CartId = cartIdToClear.Value },
+                            transaction: transaction,
+                            cancellationToken: ct))).ToDictionary(x => x.ProductId, x => x.Quantity);
+
+                    var requestedQuantities = requestedItems.ToDictionary(x => x.ProductId, x => x.Quantity);
+
+                    if (cartItems.Count != requestedQuantities.Count ||
+                        cartItems.Any(x => !requestedQuantities.TryGetValue(x.Key, out var quantity)
+                                           || quantity != x.Value))
+                    {
+                        throw new InvalidOperationException(
+                            "The cart contents changed or do not match the requested order items. Refresh the cart and try again.");
+                    }
                 }
-            }
 
-            // Read current database prices and lock product rows until the transaction completes.
-            var verifiedItems = new List<VerifiedOrderItem>(requestedItems.Count);
+                var verifiedItems = new List<VerifiedOrderItem>(requestedItems.Count);
+                var orderedRequests = requestedItems.OrderBy(x => x.ProductId).ToList();
+                var requestedProductIds = orderedRequests.Select(x => x.ProductId).ToArray();
 
-            foreach (var requested in requestedItems.OrderBy(x => x.ProductId))
-            {
-                const string productSql = """
+                const string batchProductSql = """
                     SELECT p.ProductId, p.Name AS ProductName, p.SKU, p.Price AS UnitPrice,
                            p.StockQuantity, p.IsActive, p.RowVersion,
                            CAST(CASE
@@ -211,190 +343,131 @@ public class OrderRepository : IOrderRepository
                         ON p.CategoryId = c.CategoryId
                     LEFT JOIN dbo.Brands b
                         ON p.BrandId = b.BrandId
-                    WHERE p.ProductId = @ProductId;
+                    WHERE p.ProductId IN @ProductIds
+                    ORDER BY p.ProductId ASC;
                     """;
 
-                var product = await connection.QuerySingleOrDefaultAsync<ProductSnapshot>(
-                    productSql,
-                    new { requested.ProductId },
-                    transaction);
+                var snapshotsById = (await conn.QueryAsync<ProductSnapshot>(
+                    new CommandDefinition(
+                        batchProductSql,
+                        new { ProductIds = requestedProductIds },
+                        transaction: transaction,
+                        cancellationToken: ct))).ToDictionary(p => p.ProductId);
 
-                if (product is null)
-                    throw new InvalidOperationException(
-                        $"Product {requested.ProductId} does not exist.");
-
-                if (!product.IsActive || !product.IsCatalogVisible)
-                    throw new InvalidOperationException(
-                        $"Product '{product.ProductName}' is not available for purchase.");
-
-                if (product.StockQuantity < requested.Quantity)
-                    throw new InvalidOperationException(
-                        $"Insufficient stock for product '{product.ProductName}'.");
-
-                // Keep the existing interface contract and reject stale versions if supplied.
-                if (!productRowVersions.TryGetValue(product.ProductId, out var expectedVersion) ||
-                    expectedVersion is null ||
-                    !expectedVersion.SequenceEqual(product.RowVersion))
+                foreach (var requested in orderedRequests)
                 {
-                    throw new InvalidOperationException(
-                        $"Product '{product.ProductName}' changed after it was read. Refresh the product data and retry.");
+                    if (!snapshotsById.TryGetValue(requested.ProductId, out var product))
+                        throw new InvalidOperationException($"Product {requested.ProductId} does not exist.");
+
+                    if (!product.IsActive || !product.IsCatalogVisible)
+                        throw new InvalidOperationException($"Product '{product.ProductName}' is not available for purchase.");
+
+                    if (product.StockQuantity < requested.Quantity)
+                        throw new InvalidOperationException($"Insufficient stock for product '{product.ProductName}'.");
+
+                    if (!productRowVersions.TryGetValue(product.ProductId, out var expectedVersion) ||
+                        expectedVersion is null ||
+                        !expectedVersion.SequenceEqual(product.RowVersion))
+                    {
+                        throw new InvalidOperationException(
+                            $"Product '{product.ProductName}' changed after it was read. Refresh the product data and retry.");
+                    }
+
+                    verifiedItems.Add(new VerifiedOrderItem(
+                        product.ProductId,
+                        product.ProductName,
+                        product.SKU,
+                        product.UnitPrice,
+                        requested.Quantity));
                 }
 
-                verifiedItems.Add(new VerifiedOrderItem(
-                    product.ProductId,
-                    product.ProductName,
-                    product.SKU,
-                    product.UnitPrice,
-                    requested.Quantity));
-            }
+                var subtotal = verifiedItems.Sum(x => x.UnitPrice * x.Quantity);
 
-            // Recalculate monetary totals using trusted database prices.
-            // Never trust a discount amount supplied by the caller.
-            var subtotal = verifiedItems.Sum(x => x.UnitPrice * x.Quantity);
+                if (order.ShippingCost < 0)
+                    throw new InvalidOperationException("Shipping cost cannot be negative.");
 
-            if (order.ShippingCost < 0)
-                throw new InvalidOperationException("Shipping cost cannot be negative.");
+                decimal discountAmount = 0m;
 
-            decimal discountAmount = 0;
+                if (order.CouponId.HasValue)
+                {
+                    const string couponSql = """
+                        SELECT
+                            CouponId,
+                            DiscountType,
+                            DiscountValue,
+                            MinOrderAmount,
+                            MaxDiscountAmount,
+                            StartsAt,
+                            ExpiresAt,
+                            UsageLimit,
+                            IsActive
+                        FROM dbo.Coupons WITH (UPDLOCK, HOLDLOCK)
+                        WHERE CouponId = @CouponId;
+                        """;
 
-            if (order.CouponId.HasValue)
-            {
-                // Lock the coupon row first. Concurrent checkouts using the same
-                // coupon must wait until this transaction commits or rolls back.
-                const string couponSql = """
-                    SELECT
-                        CouponId,
-                        DiscountType,
-                        DiscountValue,
-                        MinOrderAmount,
-                        MaxDiscountAmount,
-                        StartsAt,
-                        ExpiresAt,
-                        UsageLimit,
-                        IsActive
-                    FROM dbo.Coupons WITH (UPDLOCK, HOLDLOCK)
-                    WHERE CouponId = @CouponId;
+                    var coupon = await conn.QuerySingleOrDefaultAsync<CouponSnapshot>(
+                        new CommandDefinition(
+                            couponSql,
+                            new { CouponId = order.CouponId.Value },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    if (coupon is null || !coupon.IsActive ||
+                        !CouponDiscountCalculator.IsWithinValidityWindow(coupon.StartsAt, coupon.ExpiresAt) ||
+                        subtotal < coupon.MinOrderAmount)
+                        throw new InvalidOperationException("This coupon is invalid or cannot be applied.");
+
+                    const string usageCountSql = """
+                        SELECT COUNT_BIG(*)
+                        FROM dbo.Orders
+                        WHERE CouponId = @CouponId
+                          AND Status <> 'Cancelled';
+                        """;
+
+                    var usageCount = await conn.ExecuteScalarAsync<long>(
+                        new CommandDefinition(
+                            usageCountSql,
+                            new { CouponId = coupon.CouponId },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    if (coupon.UsageLimit.HasValue && usageCount >= coupon.UsageLimit.Value)
+                        throw new InvalidOperationException("This coupon is invalid or cannot be applied.");
+
+                    discountAmount = CouponDiscountCalculator.CalculateDiscount(
+                        coupon.DiscountType,
+                        coupon.DiscountValue,
+                        coupon.MaxDiscountAmount,
+                        subtotal);
+                }
+
+                order.Subtotal = subtotal;
+                order.DiscountAmount = discountAmount;
+                order.TotalAmount = subtotal - discountAmount + order.ShippingCost;
+                order.Status = "Pending";
+                order.PaymentStatus = "Pending";
+
+                if (Order.IsCashOnDelivery(order.PaymentMethod) && order.TotalAmount <= 0)
+                    throw new InvalidOperationException(
+                        "Cash on Delivery requires an order total greater than zero.");
+
+                const string insertOrderSql = """
+                    INSERT INTO dbo.Orders (
+                        UserId, CouponId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount,
+                        ShippingCost, TotalAmount, ShippingFullName, ShippingPhone,
+                        ShippingCity, ShippingStreet, ShippingBuildingDetails
+                    )
+                    VALUES (
+                        @UserId, @CouponId, @Status, @PaymentStatus, @PaymentMethod, @Subtotal, @DiscountAmount,
+                        @ShippingCost, @TotalAmount, @ShippingFullName, @ShippingPhone,
+                        @ShippingCity, @ShippingStreet, @ShippingBuildingDetails
+                    );
+
+                    SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
                     """;
 
-                var coupon = await connection.QuerySingleOrDefaultAsync<CouponSnapshot>(
-                    couponSql,
-                    new { CouponId = order.CouponId.Value },
-                    transaction);
-
-                if (coupon is null)
-                    throw new InvalidOperationException("Coupon does not exist.");
-
-                if (!coupon.IsActive)
-                    throw new InvalidOperationException("Coupon is inactive.");
-
-                // SQL Server DATETIME2 does not preserve DateTimeKind.
-                // The application stores coupon dates in UTC, so mark the
-                // values returned by Dapper as UTC before comparing them.
-                var couponStartsAtUtc = DateTime.SpecifyKind(
-                    coupon.StartsAt,
-                    DateTimeKind.Utc);
-
-                var couponExpiresAtUtc = DateTime.SpecifyKind(
-                    coupon.ExpiresAt,
-                    DateTimeKind.Utc);
-
-                var now = DateTime.UtcNow;
-
-                if (now < couponStartsAtUtc || now > couponExpiresAtUtc)
-                    throw new InvalidOperationException("Coupon is outside its validity period.");
-
-                if (subtotal < coupon.MinOrderAmount)
-                    throw new InvalidOperationException(
-                        "Order amount does not meet the coupon minimum.");
-
-                // Count every order using this coupon except cancelled orders.
-                // This query runs after acquiring the coupon row lock.
-                const string usageCountSql = """
-                    SELECT COUNT_BIG(*)
-                    FROM dbo.Orders
-                    WHERE CouponId = @CouponId
-                      AND Status <> 'Cancelled';
-                    """;
-
-                var usageCount = await connection.ExecuteScalarAsync<long>(
-                    usageCountSql,
-                    new { CouponId = coupon.CouponId },
-                    transaction);
-
-                if (coupon.UsageLimit.HasValue && usageCount >= coupon.UsageLimit.Value)
-                    throw new InvalidOperationException("Coupon usage limit has been reached.");
-
-                if (coupon.DiscountValue <= 0)
-                    throw new InvalidOperationException("Coupon discount value must be greater than zero.");
-
-                if (coupon.DiscountType.Equals("Percentage", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (coupon.DiscountValue > 100)
-                        throw new InvalidOperationException("Percentage discount cannot exceed 100.");
-
-                    discountAmount = subtotal * coupon.DiscountValue / 100m;
-                }
-                else if (coupon.DiscountType.Equals("Fixed", StringComparison.OrdinalIgnoreCase))
-                {
-                    discountAmount = coupon.DiscountValue;
-                }
-                else
-                {
-                    throw new InvalidOperationException("Unsupported coupon discount type.");
-                }
-
-                if (coupon.MaxDiscountAmount.HasValue)
-                {
-                    if (coupon.MaxDiscountAmount.Value <= 0)
-                        throw new InvalidOperationException("Maximum discount amount must be greater than zero.");
-
-                    discountAmount = Math.Min(discountAmount, coupon.MaxDiscountAmount.Value);
-                }
-
-                // A discount cannot exceed the order subtotal.
-                discountAmount = Math.Min(discountAmount, subtotal);
-                discountAmount = decimal.Round(
-                    discountAmount,
-                    2,
-                    MidpointRounding.AwayFromZero);
-            }
-
-            // Without a coupon, the discount is always zero.
-            order.Subtotal = subtotal;
-            order.DiscountAmount = discountAmount;
-            order.TotalAmount = subtotal - discountAmount + order.ShippingCost;
-
-            // New orders must start in Pending state; callers cannot choose an arbitrary initial status.
-            order.Status = "Pending";
-            order.PaymentStatus = "Pending";
-
-            if (Order.IsCashOnDelivery(order.PaymentMethod) && order.TotalAmount <= 0)
-                throw new InvalidOperationException(
-                    "Cash on Delivery requires an order total greater than zero.");
-
-            // Insert the order header after product and cart validation.
-            const string insertOrderSql = """
-                INSERT INTO dbo.Orders (
-                    UserId, CouponId, Status, PaymentStatus, PaymentMethod, Subtotal, DiscountAmount,
-                    ShippingCost, TotalAmount, ShippingFullName, ShippingPhone,
-                    ShippingCity, ShippingStreet, ShippingBuildingDetails
-                )
-                VALUES (
-                    @UserId, @CouponId, @Status, @PaymentStatus, @PaymentMethod, @Subtotal, @DiscountAmount,
-                    @ShippingCost, @TotalAmount, @ShippingFullName, @ShippingPhone,
-                    @ShippingCity, @ShippingStreet, @ShippingBuildingDetails
-                );
-
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
-                """;
-
-            var orderId = await connection.ExecuteScalarAsync<long>(
-                insertOrderSql, order, transaction);
-
-            // Save each verified item, deduct its stock, and record the inventory movement.
-            foreach (var item in verifiedItems)
-            {
-                var lineTotal = item.UnitPrice * item.Quantity;
+                var orderId = await conn.ExecuteScalarAsync<long>(
+                    new CommandDefinition(insertOrderSql, order, transaction: transaction, cancellationToken: ct));
 
                 const string insertItemSql = """
                     INSERT INTO dbo.OrderItems (
@@ -407,21 +480,24 @@ public class OrderRepository : IOrderRepository
                     );
                     """;
 
-                await connection.ExecuteAsync(
-                    insertItemSql,
-                    new
-                    {
-                        OrderId = orderId,
-                        item.ProductId,
-                        item.ProductName,
-                        item.SKU,
-                        item.UnitPrice,
-                        item.Quantity,
-                        LineTotal = lineTotal
-                    },
-                    transaction);
+                var orderItemParams = verifiedItems.Select(item => new
+                {
+                    OrderId = orderId,
+                    item.ProductId,
+                    item.ProductName,
+                    item.SKU,
+                    item.UnitPrice,
+                    item.Quantity,
+                    LineTotal = item.UnitPrice * item.Quantity
+                }).ToList();
 
-                // The conditional update is atomic; SQL Server updates RowVersion automatically.
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        insertItemSql,
+                        orderItemParams,
+                        transaction: transaction,
+                        cancellationToken: ct));
+
                 const string deductStockSql = """
                     UPDATE dbo.Products
                     SET StockQuantity = StockQuantity - @Quantity
@@ -431,21 +507,25 @@ public class OrderRepository : IOrderRepository
                       AND RowVersion = @RowVersion;
                     """;
 
-                var rowsUpdated = await connection.ExecuteAsync(
-                    deductStockSql,
-                    new
-                    {
-                        item.ProductId,
-                        item.Quantity,
-                        RowVersion = productRowVersions[item.ProductId]
-                    },
-                    transaction);
+                foreach (var item in verifiedItems)
+                {
+                    var rowsUpdated = await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            deductStockSql,
+                            new
+                            {
+                                item.ProductId,
+                                item.Quantity,
+                                RowVersion = productRowVersions[item.ProductId]
+                            },
+                            transaction: transaction,
+                            cancellationToken: ct));
 
-                if (rowsUpdated != 1)
-                    throw new InvalidOperationException(
-                        $"Could not reserve stock for product '{item.ProductName}'. Retry the checkout.");
+                    if (rowsUpdated != 1)
+                        throw new InvalidOperationException(
+                            $"Could not reserve stock for product '{item.ProductName}'. Retry the checkout.");
+                }
 
-                // Use the actual column names from the database schema.
                 const string insertInventorySql = """
                     INSERT INTO dbo.InventoryTransactions (
                         ProductId, ReferenceOrderId, QuantityChange,
@@ -457,167 +537,218 @@ public class OrderRepository : IOrderRepository
                     );
                     """;
 
-                await connection.ExecuteAsync(
-                    insertInventorySql,
-                    new
-                    {
-                        item.ProductId,
-                        OrderId = orderId,
-                        QuantityChange = -item.Quantity,
-                        Notes = $"Stock deducted for order {orderId}."
-                    },
-                    transaction);
-            }
+                var inventoryParams = verifiedItems.Select(item => new
+                {
+                    item.ProductId,
+                    OrderId = orderId,
+                    QuantityChange = -item.Quantity,
+                    Notes = $"Stock deducted for order {orderId}."
+                }).ToList();
 
-            // Clear only the verified cart belonging to this order's user.
-            if (cartIdToClear.HasValue)
-            {
-                const string clearCartSql = """
-                    DELETE FROM dbo.CartItems
-                    WHERE CartId = @CartId;
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        insertInventorySql,
+                        inventoryParams,
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-                    UPDATE dbo.Carts
-                    SET UpdatedAt = SYSUTCDATETIME()
-                    WHERE CartId = @CartId AND UserId = @UserId;
-                    """;
+                if (cartIdToClear.HasValue)
+                {
+                    const string clearCartSql = """
+                        DELETE FROM dbo.CartItems
+                        WHERE CartId = @CartId;
 
-                await connection.ExecuteAsync(
-                    clearCartSql,
-                    new { CartId = cartIdToClear.Value, UserId = order.UserId },
-                    transaction);
-            }
+                        UPDATE dbo.Carts
+                        SET UpdatedAt = SYSUTCDATETIME()
+                        WHERE CartId = @CartId AND UserId = @UserId;
+                        """;
 
-            // For Cash on Delivery orders, atomically create the initial Pending payment record
-            // in the same transaction without calling any external payment provider.
-            if (Order.IsCashOnDelivery(order.PaymentMethod))
-            {
-                const string insertCodPaymentSql = """
-                    INSERT INTO dbo.Payments
-                        (OrderId, Provider, ProviderReference, Amount, Status, PaidAt, ExpiresAt)
-                    VALUES
-                        (@OrderId, 'CashOnDelivery', NULL, @Amount, 'Pending', NULL, NULL);
-                    """;
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            clearCartSql,
+                            new { CartId = cartIdToClear.Value, UserId = order.UserId },
+                            transaction: transaction,
+                            cancellationToken: ct));
+                }
 
-                await connection.ExecuteAsync(
-                    insertCodPaymentSql,
-                    new { OrderId = orderId, Amount = order.TotalAmount },
-                    transaction);
-            }
+                if (Order.IsCashOnDelivery(order.PaymentMethod))
+                {
+                    const string insertCodPaymentSql = """
+                        INSERT INTO dbo.Payments
+                            (OrderId, Provider, ProviderReference, Amount, Status, PaidAt, ExpiresAt)
+                        VALUES
+                            (@OrderId, 'CashOnDelivery', NULL, @Amount, 'Pending', NULL, NULL);
+                        """;
 
-            transaction.Commit();
-            return orderId;
-        }
-        catch
-        {
-            // Roll back all changes and preserve the original exception.
-            try
-            {
-                transaction.Rollback();
-            }
-            catch
-            {
-                // Do not hide the original exception if rollback also fails.
-            }
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            insertCodPaymentSql,
+                            new { OrderId = orderId, Amount = order.TotalAmount },
+                            transaction: transaction,
+                            cancellationToken: ct));
+                }
 
-            throw;
-        }
+                return orderId;
+            },
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Customer cancellation: cancels an eligible unpaid Pending order belonging to the customer,
-    /// restores stock, records inventory return movements, and writes a customer audit log record atomically.
-    /// Administrator cancellation must use AdminUpdateStatusAsync.
-    /// </summary>
-    public async Task<bool> CancelOrderWithTransactionAsync(long orderId, long userId)
+    public async Task<OrderCancellationResult> CancelOrderWithTransactionAsync(
+        long orderId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(orderId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userId);
 
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
-        try
-        {
-            // Atomically cancel only eligible unpaid orders belonging to this customer in Pending status.
-            const string cancelOrderSql = """
-                UPDATE dbo.Orders
-                SET Status = 'Cancelled'
-                WHERE OrderId = @OrderId
-                  AND UserId = @UserId
-                  AND Status = 'Pending'
-                  AND PaymentStatus IN ('Pending', 'Failed');
-                """;
-
-            var rowsAffected = await connection.ExecuteAsync(
-                cancelOrderSql,
-                new { OrderId = orderId, UserId = userId },
-                transaction);
-
-            if (rowsAffected != 1)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return false;
-            }
+                const string findOrderSql = """
+                    SELECT OrderId, Status, PaymentStatus, PaymentMethod
+                    FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+                    WHERE OrderId = @OrderId
+                      AND UserId = @UserId;
+                    """;
 
-            await RestoreStockForCancelledOrderAsync(connection, transaction, orderId);
-            await CancelPendingPaymentsForOrderAsync(
-                connection,
-                transaction,
-                orderId,
-                adminUserId: null,
-                reason: "Payment cancelled due to customer order cancellation.");
+                var snapshot = await conn.QuerySingleOrDefaultAsync<OrderSnapshot>(
+                    new CommandDefinition(
+                        findOrderSql,
+                        new { OrderId = orderId, UserId = userId },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-            // Record customer cancellation audit log in the same transaction.
-            const string auditSql = """
-                INSERT INTO dbo.OrderStatusAuditLogs
-                    (OrderId, AdminUserId, CustomerUserId, OldStatus, NewStatus, Reason)
-                VALUES
-                    (@OrderId, NULL, @CustomerUserId, 'Pending', 'Cancelled', @Reason);
-                """;
+                if (snapshot is null)
+                    return OrderCancellationResult.NotFound;
 
-            await connection.ExecuteAsync(
-                auditSql,
-                new
+                bool isCancellablePayment =
+                    string.Equals(snapshot.PaymentStatus, "Pending", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(snapshot.PaymentStatus, "Failed", StringComparison.OrdinalIgnoreCase);
+
+                if (!string.Equals(snapshot.Status, "Pending", StringComparison.OrdinalIgnoreCase) ||
+                    !isCancellablePayment)
                 {
-                    OrderId = orderId,
-                    CustomerUserId = userId,
-                    Reason = "Cancelled by customer."
-                },
-                transaction);
+                    return OrderCancellationResult.NotCancellable;
+                }
 
-            transaction.Commit();
-            return true;
-        }
-        catch
-        {
-            try
-            {
-                transaction.Rollback();
-            }
-            catch
-            {
-                // Preserve the original exception.
-            }
+                const string cancelOrderSql = """
+                    UPDATE dbo.Orders
+                    SET Status = 'Cancelled'
+                    WHERE OrderId = @OrderId
+                      AND UserId = @UserId
+                      AND Status = 'Pending'
+                      AND PaymentStatus IN ('Pending', 'Failed');
+                    """;
 
-            throw;
-        }
+                var rowsAffected = await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        cancelOrderSql,
+                        new { OrderId = orderId, UserId = userId },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                if (rowsAffected != 1)
+                    return OrderCancellationResult.NotCancellable;
+
+                await RestoreStockForOrderAsync(
+                    conn,
+                    transaction,
+                    orderId,
+                    $"Stock restored after cancellation of order {orderId}.",
+                    ct);
+
+                await CancelPendingPaymentsForOrderAsync(
+                    conn,
+                    transaction,
+                    orderId,
+                    adminUserId: null,
+                    reason: "Payment cancelled due to customer order cancellation.",
+                    cancellationToken: ct);
+
+                const string auditSql = """
+                    INSERT INTO dbo.OrderStatusAuditLogs
+                        (OrderId, AdminUserId, CustomerUserId, OldStatus, NewStatus, Reason)
+                    VALUES
+                        (@OrderId, NULL, @CustomerUserId, 'Pending', 'Cancelled', @Reason);
+                    """;
+
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        auditSql,
+                        new
+                        {
+                            OrderId = orderId,
+                            CustomerUserId = userId,
+                            Reason = "Cancelled by customer."
+                        },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                return OrderCancellationResult.Cancelled;
+            },
+            cancellationToken);
     }
 
-    private static async Task RestoreStockForCancelledOrderAsync(
-        System.Data.IDbConnection connection,
-        System.Data.IDbTransaction transaction,
-        long orderId)
+    private static async Task RestoreStockForOrderAsync(
+        IDbConnection connection,
+        IDbTransaction transaction,
+        long orderId,
+        string notes,
+        CancellationToken cancellationToken)
     {
-        // Restore stock and record one positive inventory return movement per order item.
-        const string restoreStockSql = """
-            UPDATE p
-            SET p.StockQuantity = p.StockQuantity + oi.Quantity
-            FROM dbo.Products AS p
-            INNER JOIN dbo.OrderItems AS oi
-                ON oi.ProductId = p.ProductId
-            WHERE oi.OrderId = @OrderId;
+        const string alreadyRestoredSql = """
+            SELECT COUNT(1)
+            FROM dbo.InventoryTransactions WITH (UPDLOCK, HOLDLOCK)
+            WHERE ReferenceOrderId = @OrderId
+              AND TransactionType = 'Return';
+            """;
 
+        int existingReturns = await connection.ExecuteScalarAsync<int>(
+            new CommandDefinition(
+                alreadyRestoredSql,
+                new { OrderId = orderId },
+                transaction: transaction,
+                cancellationToken: cancellationToken));
+
+        if (existingReturns > 0)
+            return;
+
+        // Lock and restore product rows in deterministic ascending ProductId order
+        // matching CreateOrderWithTransactionAsync to prevent multi-item deadlock cycles.
+        const string selectItemsSql = """
+            SELECT ProductId, Quantity
+            FROM dbo.OrderItems
+            WHERE OrderId = @OrderId
+            ORDER BY ProductId ASC;
+            """;
+
+        var itemsToRestore = (await connection.QueryAsync<(long ProductId, int Quantity)>(
+            new CommandDefinition(
+                selectItemsSql,
+                new { OrderId = orderId },
+                transaction: transaction,
+                cancellationToken: cancellationToken))).AsList();
+
+        const string restoreProductSql = """
+            UPDATE dbo.Products
+            SET StockQuantity = StockQuantity + @Quantity
+            WHERE ProductId = @ProductId;
+            """;
+
+        foreach (var (productId, quantity) in itemsToRestore)
+        {
+            await connection.ExecuteAsync(
+                new CommandDefinition(
+                    restoreProductSql,
+                    new { ProductId = productId, Quantity = quantity },
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
+        }
+
+        const string insertInventorySql = """
             INSERT INTO dbo.InventoryTransactions (
                 ProductId, ReferenceOrderId, QuantityChange,
                 TransactionType, Notes
@@ -630,21 +761,24 @@ public class OrderRepository : IOrderRepository
             """;
 
         await connection.ExecuteAsync(
-            restoreStockSql,
-            new
-            {
-                OrderId = orderId,
-                Notes = $"Stock restored after cancellation of order {orderId}."
-            },
-            transaction);
+            new CommandDefinition(
+                insertInventorySql,
+                new
+                {
+                    OrderId = orderId,
+                    Notes = notes
+                },
+                transaction: transaction,
+                cancellationToken: cancellationToken));
     }
 
     private static async Task CancelPendingPaymentsForOrderAsync(
-        System.Data.IDbConnection connection,
-        System.Data.IDbTransaction transaction,
+        IDbConnection connection,
+        IDbTransaction transaction,
         long orderId,
         long? adminUserId,
-        string reason)
+        string reason,
+        CancellationToken cancellationToken)
     {
         const string findPendingSql = """
             SELECT PaymentId
@@ -654,9 +788,11 @@ public class OrderRepository : IOrderRepository
             """;
 
         var pendingPaymentIds = (await connection.QueryAsync<long>(
-            findPendingSql,
-            new { OrderId = orderId },
-            transaction)).AsList();
+            new CommandDefinition(
+                findPendingSql,
+                new { OrderId = orderId },
+                transaction: transaction,
+                cancellationToken: cancellationToken))).AsList();
 
         if (pendingPaymentIds.Count == 0)
             return;
@@ -668,7 +804,12 @@ public class OrderRepository : IOrderRepository
               AND Status = 'Pending';
             """;
 
-        await connection.ExecuteAsync(cancelPaymentsSql, new { OrderId = orderId }, transaction);
+        await connection.ExecuteAsync(
+            new CommandDefinition(
+                cancelPaymentsSql,
+                new { OrderId = orderId },
+                transaction: transaction,
+                cancellationToken: cancellationToken));
 
         const string insertAuditSql = """
             INSERT INTO dbo.PaymentStatusAuditLogs
@@ -682,21 +823,19 @@ public class OrderRepository : IOrderRepository
         foreach (var paymentId in pendingPaymentIds)
         {
             await connection.ExecuteAsync(
-                insertAuditSql,
-                new
-                {
-                    PaymentId = paymentId,
-                    AdminUserId = adminUserId,
-                    Reason = reason
-                },
-                transaction);
+                new CommandDefinition(
+                    insertAuditSql,
+                    new
+                    {
+                        PaymentId = paymentId,
+                        AdminUserId = adminUserId,
+                        Reason = reason
+                    },
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
         }
     }
 
-    /// <summary>
-    /// Validates the order fields that must satisfy the database constraints.
-    /// Coupon eligibility and shipping-price calculation must be validated by the service.
-    /// </summary>
     private static void ValidateOrderHeader(Order order)
     {
         if (order.UserId <= 0)
@@ -726,12 +865,7 @@ public class OrderRepository : IOrderRepository
                 "Unsupported payment method. Supported values: Card, Wallet, BankTransfer, CashOnDelivery.");
     }
 
-    /// <summary>
-    /// Normalizes incoming status strings to canonical PascalCase values.
-    /// Unrecognized values are returned trimmed for subsequent validation.
-    /// </summary>
     public static string NormalizeStatus(string status) => Order.NormalizeStatus(status);
-
 
     private static bool IsAllowedStatus(string status) => Order.IsAllowedStatus(status);
 
@@ -746,7 +880,6 @@ public class OrderRepository : IOrderRepository
         public bool IsCatalogVisible { get; init; }
         public byte[] RowVersion { get; init; } = [];
     }
-
 
     private sealed class CartItemSnapshot
     {
@@ -774,8 +907,6 @@ public class OrderRepository : IOrderRepository
         public bool IsActive { get; init; }
     }
 
-
-
     private static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> AllowedTransitions =
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
         {
@@ -788,9 +919,6 @@ public class OrderRepository : IOrderRepository
             ["Returned"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { },
         };
 
-    /// <summary>
-    /// Status transitions that require PaymentStatus = 'Succeeded'.
-    /// </summary>
     private static readonly IReadOnlySet<string> PaymentRequiredTargets =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -801,7 +929,8 @@ public class OrderRepository : IOrderRepository
         long orderId,
         string newStatus,
         string reason,
-        long adminUserId)
+        long adminUserId,
+        CancellationToken cancellationToken = default)
     {
         if (orderId <= 0)
             throw new ArgumentOutOfRangeException(nameof(orderId));
@@ -825,120 +954,111 @@ public class OrderRepository : IOrderRepository
             throw new ArgumentException("Unsupported order status.", nameof(newStatus));
 
         using var connection = _connectionFactory.CreateConnection();
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction();
 
-        try
-        {
-            // Lock the order row for the duration of this transaction.
-            const string selectSql = """
-                SELECT OrderId, Status, PaymentStatus, PaymentMethod
-                FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
-                WHERE OrderId = @OrderId;
-                """;
-
-            var snapshot = await connection.QuerySingleOrDefaultAsync<OrderSnapshot>(
-                selectSql,
-                new { OrderId = orderId },
-                transaction);
-
-            if (snapshot is null)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            async (conn, transaction, ct) =>
             {
-                transaction.Rollback();
-                return OrderStatusUpdateResult.NotFound;
-            }
+                const string selectSql = """
+                    SELECT OrderId, Status, PaymentStatus, PaymentMethod
+                    FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+                    WHERE OrderId = @OrderId;
+                    """;
 
-            var currentStatus = snapshot.Status;
-            var paymentStatus = snapshot.PaymentStatus;
-            var isCod = Order.IsCashOnDelivery(snapshot.PaymentMethod);
+                var snapshot = await conn.QuerySingleOrDefaultAsync<OrderSnapshot>(
+                    new CommandDefinition(selectSql, new { OrderId = orderId }, transaction: transaction, cancellationToken: ct));
 
-            // No-op when the requested status equals the current status.
-            if (string.Equals(currentStatus, normalizedNew, StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return OrderStatusUpdateResult.NoChange;
-            }
+                if (snapshot is null)
+                    return OrderStatusUpdateResult.NotFound;
 
-            // Validate that the transition is allowed from the current status.
-            if (!AllowedTransitions.TryGetValue(currentStatus, out var allowed)
-                || !allowed.Contains(normalizedNew))
-            {
-                transaction.Rollback();
-                return OrderStatusUpdateResult.InvalidTransition;
-            }
+                var currentStatus = snapshot.Status;
+                var paymentStatus = snapshot.PaymentStatus;
+                var isCod = Order.IsCashOnDelivery(snapshot.PaymentMethod);
 
-            // Online orders require Paid before Confirmed/Processing/Shipped/Delivered.
-            // COD orders can be Confirmed/Processed/Shipped unpaid, but MUST be Paid before Delivered.
-            var requiresPaid = isCod
-                ? string.Equals(normalizedNew, "Delivered", StringComparison.OrdinalIgnoreCase)
-                : PaymentRequiredTargets.Contains(normalizedNew);
+                if (string.Equals(currentStatus, normalizedNew, StringComparison.OrdinalIgnoreCase))
+                    return OrderStatusUpdateResult.NoChange;
 
-            if (requiresPaid
-                && !string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
-            {
-                transaction.Rollback();
-                return OrderStatusUpdateResult.PaymentRequired;
-            }
+                if (!AllowedTransitions.TryGetValue(currentStatus, out var allowed) ||
+                    !allowed.Contains(normalizedNew))
+                    return OrderStatusUpdateResult.InvalidTransition;
 
-            if (string.Equals(normalizedNew, "Cancelled", StringComparison.OrdinalIgnoreCase)
-                && (string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(paymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase)))
-            {
-                transaction.Rollback();
-                return OrderStatusUpdateResult.RefundRequired;
-            }
+                var requiresPaid = isCod
+                    ? string.Equals(normalizedNew, "Delivered", StringComparison.OrdinalIgnoreCase)
+                    : PaymentRequiredTargets.Contains(normalizedNew);
 
-            if (string.Equals(normalizedNew, "Cancelled", StringComparison.OrdinalIgnoreCase))
-            {
-                await RestoreStockForCancelledOrderAsync(connection, transaction, orderId);
-                await CancelPendingPaymentsForOrderAsync(
-                    connection,
-                    transaction,
-                    orderId,
-                    adminUserId,
-                    $"Payment cancelled due to admin order cancellation: {trimmedReason}");
-            }
+                if (requiresPaid &&
+                    !string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase))
+                    return OrderStatusUpdateResult.PaymentRequired;
 
-            // Apply the status change.
-            const string updateSql = """
-                UPDATE dbo.Orders
-                SET Status = @NewStatus
-                WHERE OrderId = @OrderId;
-                """;
+                if (string.Equals(normalizedNew, "Cancelled", StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(paymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(paymentStatus, "PartiallyRefunded", StringComparison.OrdinalIgnoreCase)))
+                    return OrderStatusUpdateResult.RefundRequired;
 
-            await connection.ExecuteAsync(
-                updateSql,
-                new { NewStatus = normalizedNew, OrderId = orderId },
-                transaction);
-
-            // Insert the audit record in the same transaction.
-            const string auditSql = """
-                INSERT INTO dbo.OrderStatusAuditLogs
-                    (OrderId, AdminUserId, CustomerUserId, OldStatus, NewStatus, Reason)
-                VALUES
-                    (@OrderId, @AdminUserId, NULL, @OldStatus, @NewStatus, @Reason);
-                """;
-
-            await connection.ExecuteAsync(
-                auditSql,
-                new
+                if (string.Equals(normalizedNew, "Cancelled", StringComparison.OrdinalIgnoreCase))
                 {
-                    OrderId = orderId,
-                    AdminUserId = adminUserId,
-                    OldStatus = currentStatus,
-                    NewStatus = normalizedNew,
-                    Reason = trimmedReason
-                },
-                transaction);
+                    await RestoreStockForOrderAsync(
+                        conn,
+                        transaction,
+                        orderId,
+                        $"Stock restored after cancellation of order {orderId}.",
+                        ct);
 
-            transaction.Commit();
-            return OrderStatusUpdateResult.Updated;
-        }
-        catch
-        {
-            try { transaction.Rollback(); } catch { /* Preserve original exception. */ }
-            throw;
-        }
+                    await CancelPendingPaymentsForOrderAsync(
+                        conn,
+                        transaction,
+                        orderId,
+                        adminUserId,
+                        $"Payment cancelled due to admin order cancellation: {trimmedReason}",
+                        ct);
+                }
+                else if (string.Equals(normalizedNew, "Returned", StringComparison.OrdinalIgnoreCase))
+                {
+                    await RestoreStockForOrderAsync(
+                        conn,
+                        transaction,
+                        orderId,
+                        $"Stock restored after return of order {orderId}.",
+                        ct);
+                }
+
+                const string updateSql = """
+                    UPDATE dbo.Orders
+                    SET Status = @NewStatus
+                    WHERE OrderId = @OrderId;
+                    """;
+
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        updateSql,
+                        new { NewStatus = normalizedNew, OrderId = orderId },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                const string auditSql = """
+                    INSERT INTO dbo.OrderStatusAuditLogs
+                        (OrderId, AdminUserId, CustomerUserId, OldStatus, NewStatus, Reason)
+                    VALUES
+                        (@OrderId, @AdminUserId, NULL, @OldStatus, @NewStatus, @Reason);
+                    """;
+
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        auditSql,
+                        new
+                        {
+                            OrderId = orderId,
+                            AdminUserId = adminUserId,
+                            OldStatus = currentStatus,
+                            NewStatus = normalizedNew,
+                            Reason = trimmedReason
+                        },
+                        transaction: transaction,
+                        cancellationToken: ct));
+
+                return OrderStatusUpdateResult.Updated;
+            },
+            cancellationToken);
     }
 
     private sealed class OrderSnapshot
@@ -948,5 +1068,4 @@ public class OrderRepository : IOrderRepository
         public string PaymentStatus { get; init; } = string.Empty;
         public string PaymentMethod { get; init; } = string.Empty;
     }
-
 }

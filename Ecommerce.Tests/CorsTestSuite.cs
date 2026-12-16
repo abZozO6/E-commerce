@@ -323,8 +323,8 @@ internal static class CorsTestSuite
         app.UseExceptionHandler();
         app.UseRouting();
         app.UseCors(CorsSettings.PolicyName);
-        app.UseRateLimiter();
         app.UseAuthentication();
+        app.UseRateLimiter();
         app.UseAuthorization();
 
         app.MapGet("/api/cors-test/public", () => Results.Ok(new { ok = true }))

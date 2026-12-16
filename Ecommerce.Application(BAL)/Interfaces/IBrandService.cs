@@ -1,4 +1,7 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Brands;
+﻿using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Brands;
 
 namespace Ecommerce.Application_BAL_.Interfaces;
 
@@ -7,18 +10,17 @@ namespace Ecommerce.Application_BAL_.Interfaces;
 /// </summary>
 public interface IBrandService
 {
+    Task<IEnumerable<BrandDto>> GetAllActiveAsync(CancellationToken cancellationToken = default);
 
-    Task<IEnumerable<BrandDto>> GetAllActiveAsync();
+    Task<IEnumerable<BrandDto>> GetAllAsync(CancellationToken cancellationToken = default);
 
-    Task<IEnumerable<BrandDto>> GetAllAsync();
+    Task<BrandDto?> GetByIdAsync(long brandId, CancellationToken cancellationToken = default);
 
-    Task<BrandDto?> GetByIdAsync(long brandId);
+    Task<BrandDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default);
 
-    Task<BrandDto?> GetBySlugAsync(string slug);
+    Task<BrandDto> CreateAsync(CreateBrandDto dto, CancellationToken cancellationToken = default);
 
-    Task<BrandDto> CreateAsync(CreateBrandDto dto);
+    Task<bool> UpdateAsync(long brandId, UpdateBrandDto dto, CancellationToken cancellationToken = default);
 
-    Task<bool> UpdateAsync(long brandId, UpdateBrandDto dto);
-
-    Task<bool> DeleteAsync(long brandId);
+    Task<bool> DeleteAsync(long brandId, CancellationToken cancellationToken = default);
 }

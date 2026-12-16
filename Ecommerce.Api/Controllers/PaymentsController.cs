@@ -1,4 +1,5 @@
 using Ecommerce.API.Extensions;
+using Ecommerce.Application_BAL_.DTOs.Common;
 using Ecommerce.Application_BAL_.DTOs.Payments;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Enums;
@@ -23,14 +24,25 @@ public class PaymentsController : ControllerBase
     // Customer Endpoints
     // ==========================================
 
+    /// <summary>Initiates a payment attempt for an order belonging to the authenticated user.</summary>
     // POST: api/Payments/order/5
     [HttpPost("order/{orderId:long}")]
-    public async Task<ActionResult<InitiatePaymentResult>> InitiatePayment(long orderId, [FromBody] CreatePaymentDto dto)
+    [ProducesResponseType(typeof(InitiatePaymentResult), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<InitiatePaymentResult>> InitiatePayment(
+        long orderId,
+        [FromBody] CreatePaymentDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var result = await _paymentService.InitiatePaymentAsync(orderId, userId, dto);
+        var result = await _paymentService.InitiatePaymentAsync(orderId, userId, dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetPaymentById),
@@ -38,14 +50,25 @@ public class PaymentsController : ControllerBase
             result);
     }
 
+    /// <summary>Retries a failed payment attempt for an order belonging to the authenticated user.</summary>
     // POST: api/Payments/order/5/retry
     [HttpPost("order/{orderId:long}/retry")]
-    public async Task<ActionResult<InitiatePaymentResult>> RetryPayment(long orderId, [FromBody] CreatePaymentDto dto)
+    [ProducesResponseType(typeof(InitiatePaymentResult), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<InitiatePaymentResult>> RetryPayment(
+        long orderId,
+        [FromBody] CreatePaymentDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var result = await _paymentService.RetryPaymentAsync(orderId, userId, dto);
+        var result = await _paymentService.RetryPaymentAsync(orderId, userId, dto, cancellationToken);
 
         return CreatedAtAction(
             nameof(GetPaymentById),
@@ -53,14 +76,19 @@ public class PaymentsController : ControllerBase
             result);
     }
 
+    /// <summary>Gets a single payment belonging to the authenticated user.</summary>
     // GET: api/Payments/5
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<PaymentDto>> GetPaymentById(long id)
+    [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PaymentDto>> GetPaymentById(long id, CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var payment = await _paymentService.GetMyPaymentByIdAsync(id, userId);
+        var payment = await _paymentService.GetMyPaymentByIdAsync(id, userId, cancellationToken);
 
         if (payment is null)
             return NotFound();
@@ -68,14 +96,21 @@ public class PaymentsController : ControllerBase
         return Ok(payment);
     }
 
+    /// <summary>Gets all payment records for an order belonging to the authenticated user.</summary>
     // GET: api/Payments/order/5
     [HttpGet("order/{orderId:long}")]
-    public async Task<ActionResult<IEnumerable<PaymentDto>>> GetPaymentsByOrderId(long orderId)
+    [ProducesResponseType(typeof(IEnumerable<PaymentDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<PaymentDto>>> GetPaymentsByOrderId(
+        long orderId,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetAuthenticatedUserId(out var userId))
             return Unauthorized();
 
-        var payments = await _paymentService.GetMyPaymentsByOrderIdAsync(orderId, userId);
+        var payments = await _paymentService.GetMyPaymentsByOrderIdAsync(orderId, userId, cancellationToken);
         return Ok(payments);
     }
 
@@ -84,14 +119,22 @@ public class PaymentsController : ControllerBase
     // ==========================================
 
     /// <summary>
-    /// Admin lists all payments across orders with an optional status filter.
+    /// Admin lists paginated payments across orders with an optional status filter.
     /// </summary>
     // GET: api/Payments
     [Authorize(Roles = "Admin")]
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<PaymentDto>>> GetAll([FromQuery] string? status = null)
+    [ProducesResponseType(typeof(PagedResult<PaymentDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedResult<PaymentDto>>> GetAll(
+        [FromQuery] string? status = null,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var payments = await _paymentService.GetAllAsync(status);
+        var payments = await _paymentService.GetPagedAsync(status, pageNumber, pageSize, cancellationToken);
         return Ok(payments);
     }
 
@@ -102,12 +145,22 @@ public class PaymentsController : ControllerBase
     // PUT: api/Payments/5/status
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}/status")]
-    public async Task<IActionResult> AdminUpdateStatus(long id, [FromBody] AdminUpdatePaymentStatusDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AdminUpdateStatus(
+        long id,
+        [FromBody] AdminUpdatePaymentStatusDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var adminUserId))
+        if (!User.TryGetAuthenticatedUserId(out var adminUserId))
             return Unauthorized();
 
-        var result = await _paymentService.AdminUpdateStatusAsync(id, adminUserId, dto);
+        var result = await _paymentService.AdminUpdateStatusAsync(id, adminUserId, dto, cancellationToken);
 
         return result switch
         {
@@ -128,12 +181,21 @@ public class PaymentsController : ControllerBase
     // POST: api/Payments/order/5/collect-cod
     [Authorize(Roles = "Admin")]
     [HttpPost("order/{orderId:long}/collect-cod")]
-    public async Task<IActionResult> CollectCodPayment(long orderId, [FromBody] CollectCodPaymentDto dto)
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CollectCodPayment(
+        long orderId,
+        [FromBody] CollectCodPaymentDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var adminUserId))
+        if (!User.TryGetAuthenticatedUserId(out var adminUserId))
             return Unauthorized();
 
-        var result = await _paymentService.CollectCodPaymentAsync(orderId, adminUserId, dto);
+        var result = await _paymentService.CollectCodPaymentAsync(orderId, adminUserId, dto, cancellationToken);
 
         return result switch
         {
@@ -162,12 +224,23 @@ public class PaymentsController : ControllerBase
     // POST: api/Payments/5/refund
     [Authorize(Roles = "Admin")]
     [HttpPost("{id:long}/refund")]
-    public async Task<IActionResult> Refund(long id, [FromBody] RefundPaymentDto dto)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Refund(
+        long id,
+        [FromBody] RefundPaymentDto dto,
+        CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var adminUserId))
+        if (!User.TryGetAuthenticatedUserId(out var adminUserId))
             return Unauthorized();
 
-        var result = await _paymentService.RefundAsync(id, adminUserId, dto.Reason);
+        var result = await _paymentService.RefundAsync(id, adminUserId, dto.Reason, cancellationToken);
 
         return result switch
         {
@@ -181,12 +254,20 @@ public class PaymentsController : ControllerBase
         };
     }
 
+    /// <summary>Gets the status audit log trail for a payment (Admin only).</summary>
     // GET: api/Payments/5/audit-logs
     [Authorize(Roles = "Admin")]
     [HttpGet("{id:long}/audit-logs")]
-    public async Task<ActionResult<IEnumerable<PaymentStatusAuditLogDto>>> GetAuditLogs(long id)
+    [ProducesResponseType(typeof(IEnumerable<PaymentStatusAuditLogDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IEnumerable<PaymentStatusAuditLogDto>>> GetAuditLogs(
+        long id,
+        CancellationToken cancellationToken = default)
     {
-        var logs = await _paymentService.GetAuditLogsAsync(id);
+        var logs = await _paymentService.GetAuditLogsAsync(id, cancellationToken);
         return Ok(logs);
     }
 
@@ -202,10 +283,14 @@ public class PaymentsController : ControllerBase
     // POST: api/Payments/webhook
     [AllowAnonymous]
     [HttpPost("webhook")]
-    public async Task<IActionResult> ProcessWebhook()
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ProcessWebhook(CancellationToken cancellationToken = default)
     {
         using var reader = new StreamReader(Request.Body);
-        var payload = await reader.ReadToEndAsync();
+        var payload = await reader.ReadToEndAsync(cancellationToken);
 
         var signature = Request.Headers["X-Signature"].FirstOrDefault()
             ?? Request.Headers["X-Webhook-Signature"].FirstOrDefault();
@@ -217,7 +302,8 @@ public class PaymentsController : ControllerBase
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
-        var success = await _paymentService.ProcessWebhookAsync(payload, signature);
+        var timestamp = Request.Headers["X-Webhook-Timestamp"].FirstOrDefault();
+        var success = await _paymentService.ProcessWebhookAsync(payload, signature, timestamp, cancellationToken);
 
         return Ok(new
         {
@@ -225,11 +311,4 @@ public class PaymentsController : ControllerBase
             updated = success
         });
     }
-
-    // ==========================================
-    // Helpers
-    // ==========================================
-
-    private bool TryGetUserId(out long userId) =>
-        User.TryGetAuthenticatedUserId(out userId);
 }

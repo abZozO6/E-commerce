@@ -1,6 +1,10 @@
-﻿
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Ecommerce.Application_BAL_.DTOs.CartItems;
-using Ecommerce.Application_BAL_.DTOs.Carts;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
@@ -36,58 +40,53 @@ public class CartItemService : ICartItemService
             ?? throw new ArgumentNullException(nameof(userRepository));
     }
 
-    /// <summary>
-    /// Gets all items belonging to the user's cart.
-    /// </summary>
-    public async Task<IEnumerable<CartItemDto>> GetMyCartItemsAsync(long userId)
+    public async Task<IEnumerable<CartItemDto>> GetMyCartItemsAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             return Enumerable.Empty<CartItemDto>();
 
-        var items = await _cartItemRepository.GetByCartIdAsync(cart.CartId);
+        var items = await _cartItemRepository.GetByCartIdAsync(cart.CartId, cancellationToken);
 
         return items.Select(MapToDto);
     }
 
-    /// <summary>
-    /// Adds a product to the user's cart or increments its quantity.
-    /// </summary>
-    public async Task<CartItemDto> AddItemAsync(long userId,AddCartItemDto dto)
+    public async Task<CartItemDto> AddItemAsync(
+        long userId,
+        AddCartItemDto dto,
+        CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
         ArgumentNullException.ThrowIfNull(dto);
 
         ValidateId(dto.ProductId, nameof(dto.ProductId));
 
         if (dto.Quantity <= 0)
-            throw new ArgumentException(
-                "Quantity must be greater than zero.",
-                nameof(dto.Quantity));
+            throw new ArgumentException("Quantity must be greater than zero.", nameof(dto.Quantity));
 
-        var product = await _productRepository.GetByIdAsync(dto.ProductId);
+        var product = await _productRepository.GetByIdAsync(dto.ProductId, cancellationToken);
 
         if (product is null)
             throw new KeyNotFoundException("Product was not found.");
 
-        if (!product.IsActive || await _productRepository.GetPublicByIdAsync(dto.ProductId) is null)
-            throw new InvalidOperationException(
-                "Cannot add an inactive or unavailable product to the cart.");
+        if (!product.IsActive || await _productRepository.GetPublicByIdAsync(dto.ProductId, cancellationToken) is null)
+            throw new InvalidOperationException("Cannot add an inactive or unavailable product to the cart.");
 
-        var cart = await _cartRepository.GetOrCreateByUserIdAsync(userId);
+        var cart = await _cartRepository.GetOrCreateByUserIdAsync(userId, cancellationToken);
 
         var existingItem = await _cartItemRepository.GetByCartAndProductAsync(
             cart.CartId,
-            dto.ProductId);
+            dto.ProductId,
+            cancellationToken);
 
         int currentQuantity = existingItem?.Quantity ?? 0;
-
-        int totalRequestedQuantity = checked(
-            currentQuantity + dto.Quantity);
+        int totalRequestedQuantity = checked(currentQuantity + dto.Quantity);
 
         if (totalRequestedQuantity > product.StockQuantity)
         {
@@ -102,110 +101,101 @@ public class CartItemService : ICartItemService
                 CartId = cart.CartId,
                 ProductId = dto.ProductId,
                 Quantity = dto.Quantity
-            });
+            },
+            cancellationToken);
 
-        var savedItem = await _cartItemRepository.GetByIdAsync(cartItemId);
+        var savedItem = await _cartItemRepository.GetByIdAsync(cartItemId, cancellationToken);
 
         if (savedItem is null)
-            throw new InvalidOperationException(
-                "Cart item was saved but could not be retrieved.");
+            throw new InvalidOperationException("Cart item was saved but could not be retrieved.");
 
         return MapToDto(savedItem);
     }
 
-    /// <summary>
-    /// Updates the quantity of an item belonging to the user's cart.
-    /// </summary>
     public async Task<bool> UpdateQuantityAsync(
         long userId,
         long cartItemId,
-        UpdateCartItemQuantityDto dto)
+        UpdateCartItemQuantityDto dto,
+        CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
         ValidateId(cartItemId, nameof(cartItemId));
 
         ArgumentNullException.ThrowIfNull(dto);
 
         if (dto.Quantity <= 0)
-            throw new ArgumentException(
-                "Quantity must be greater than zero.",
-                nameof(dto.Quantity));
+            throw new ArgumentException("Quantity must be greater than zero.", nameof(dto.Quantity));
 
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             return false;
 
-        var existingItem = await _cartItemRepository.GetByIdAsync(cartItemId);
+        var existingItem = await _cartItemRepository.GetByIdAsync(cartItemId, cancellationToken);
 
         if (existingItem is null || existingItem.CartId != cart.CartId)
             return false;
 
-        var product = await _productRepository.GetByIdAsync(
-            existingItem.ProductId);
+        var product = await _productRepository.GetByIdAsync(existingItem.ProductId, cancellationToken);
 
-        if (product is null || !product.IsActive || await _productRepository.GetPublicByIdAsync(existingItem.ProductId) is null)
-            throw new InvalidOperationException(
-                "Product is no longer available.");
+        if (product is null || !product.IsActive || await _productRepository.GetPublicByIdAsync(existingItem.ProductId, cancellationToken) is null)
+            throw new InvalidOperationException("Product is no longer available.");
 
         if (dto.Quantity > product.StockQuantity)
         {
             throw new InvalidOperationException(
-                $"Insufficient stock. Maximum available quantity is " +
-                $"{product.StockQuantity}.");
+                $"Insufficient stock. Maximum available quantity is {product.StockQuantity}.");
         }
 
         return await _cartItemRepository.UpdateQuantityAsync(
             cartItemId,
             cart.CartId,
-            dto.Quantity);
+            dto.Quantity,
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Removes an item from the user's cart.
-    /// </summary>
-    public async Task<bool> RemoveItemAsync(long userId,long cartItemId)
+    public async Task<bool> RemoveItemAsync(
+        long userId,
+        long cartItemId,
+        CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
         ValidateId(cartItemId, nameof(cartItemId));
 
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             return false;
 
-        return await _cartItemRepository.DeleteAsync(
-            cartItemId,
-            cart.CartId);
+        return await _cartItemRepository.DeleteAsync(cartItemId, cart.CartId, cancellationToken);
     }
 
-    /// <summary>
-    /// Removes all items from the user's cart.
-    /// </summary>
-    public async Task<bool> ClearCartAsync(long userId)
+    public async Task<bool> ClearCartAsync(long userId, CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             return false;
 
-        return await _cartItemRepository.ClearCartAsync(cart.CartId);
+        return await _cartItemRepository.ClearCartAsync(cart.CartId, cancellationToken);
     }
 
-    public async Task<IEnumerable<CartItemDetailsDto>> GetMyCartDetailsAsync(long userId)
+    public async Task<IEnumerable<CartItemDetailsDto>> GetMyCartDetailsAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
-        await EnsureUserExistsAsync(userId);
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
-        var cart = await _cartRepository.GetByUserIdAsync(userId);
+        var cart = await _cartRepository.GetByUserIdAsync(userId, cancellationToken);
 
         if (cart is null)
             return Enumerable.Empty<CartItemDetailsDto>();
 
-        var items = await _cartItemRepository.GetDetailsByCartIdAsync(cart.CartId);
+        var items = await _cartItemRepository.GetDetailsByCartIdAsync(cart.CartId, cancellationToken);
 
         return items.Select(item => new CartItemDetailsDto
         {
@@ -216,29 +206,15 @@ public class CartItemService : ICartItemService
             AddedAt = item.AddedAt,
             ProductName = item.ProductName,
             UnitPrice = item.UnitPrice,
-            ImageUrl = item.ImageUrl
+            ImageUrl = item.ImageUrl,
+            IsAvailable = item.IsAvailable
         });
-    }
-
-    private async Task EnsureUserExistsAsync(long userId)
-    {
-        ValidateId(userId, nameof(userId));
-
-        var user = await _userRepository.GetByIdAsync(userId);
-
-        if (user is null)
-            throw new KeyNotFoundException("User was not found.");
-
-        if (user.IsDeleted || !user.IsActive)
-            throw new InvalidOperationException("User account is inactive or unavailable.");
     }
 
     private static void ValidateId(long id, string paramName)
     {
         if (id <= 0)
-            throw new ArgumentOutOfRangeException(
-                paramName,
-                $"Invalid {paramName}.");
+            throw new ArgumentOutOfRangeException(paramName, $"Invalid {paramName}.");
     }
 
     private static CartItemDto MapToDto(CartItem item)

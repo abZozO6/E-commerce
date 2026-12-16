@@ -1,3 +1,4 @@
+SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
 SET XACT_ABORT ON;
 GO
@@ -39,7 +40,10 @@ BEGIN
             REFERENCES dbo.Users (UserId),
 
         CONSTRAINT CK_OrderStatusAuditLogs_Actor
-            CHECK (AdminUserId IS NOT NULL OR CustomerUserId IS NOT NULL)
+            CHECK (
+                (AdminUserId IS NOT NULL AND CustomerUserId IS NULL)
+                OR (AdminUserId IS NULL AND CustomerUserId IS NOT NULL)
+            )
     );
 
     -- Supports queries like "show me all status changes for order X"
@@ -104,10 +108,29 @@ BEGIN
     END';
 
     EXEC sp_executesql N'
-    IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = ''CK_OrderStatusAuditLogs_Actor'')
+    IF EXISTS (
+        SELECT 1
+        FROM sys.check_constraints
+        WHERE name = ''CK_OrderStatusAuditLogs_Actor''
+          AND parent_object_id = OBJECT_ID(N''dbo.OrderStatusAuditLogs'')
+          AND definition NOT LIKE N''%IS NULL%''
+    )
+    BEGIN
+        ALTER TABLE dbo.OrderStatusAuditLogs DROP CONSTRAINT CK_OrderStatusAuditLogs_Actor;
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.check_constraints
+        WHERE name = ''CK_OrderStatusAuditLogs_Actor''
+          AND parent_object_id = OBJECT_ID(N''dbo.OrderStatusAuditLogs'')
+    )
     BEGIN
         ALTER TABLE dbo.OrderStatusAuditLogs ADD CONSTRAINT CK_OrderStatusAuditLogs_Actor
-            CHECK (AdminUserId IS NOT NULL OR CustomerUserId IS NOT NULL);
+            CHECK (
+                (AdminUserId IS NOT NULL AND CustomerUserId IS NULL)
+                OR (AdminUserId IS NULL AND CustomerUserId IS NOT NULL)
+            );
     END';
 
     PRINT 'Table dbo.OrderStatusAuditLogs upgraded successfully for dual Admin/Customer audit support.';

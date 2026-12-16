@@ -1,8 +1,15 @@
-﻿using Dapper;
+﻿using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Dapper;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
-using System.Data;
+using Microsoft.Data.SqlClient;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
 
@@ -16,13 +23,14 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
             ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public async Task<ProductSpecification?> GetByIdAsync(long specId)
+    public async Task<ProductSpecification?> GetByIdAsync(long specId, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(specId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT
                 SpecificationId,
                 ProductId,
@@ -30,20 +38,23 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
                 SpecValue,
                 DisplayOrder
             FROM dbo.ProductSpecifications
-            WHERE SpecificationId = @SpecId;";
+            WHERE SpecificationId = @SpecId;
+            """;
 
         return await connection.QuerySingleOrDefaultAsync<ProductSpecification>(
-            sql,
-            new { SpecId = specId });
+            new CommandDefinition(sql, new { SpecId = specId }, cancellationToken: cancellationToken));
     }
 
-    public async Task<IEnumerable<ProductSpecification>> GetByProductIdAsync(long productId)
+    public async Task<IEnumerable<ProductSpecification>> GetByProductIdAsync(
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(productId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             SELECT
                 SpecificationId,
                 ProductId,
@@ -52,71 +63,68 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
                 DisplayOrder
             FROM dbo.ProductSpecifications
             WHERE ProductId = @ProductId
-            ORDER BY DisplayOrder ASC, SpecificationId ASC;";
+            ORDER BY DisplayOrder ASC, SpecificationId ASC;
+            """;
 
         return await connection.QueryAsync<ProductSpecification>(
-            sql,
-            new { ProductId = productId });
+            new CommandDefinition(sql, new { ProductId = productId }, cancellationToken: cancellationToken));
     }
 
     /// <summary>
     /// Inserts a specification or updates the existing specification
     /// with the same name for the product.
     /// </summary>
-    public async Task<long> UpsertAsync(ProductSpecification spec)
+    public async Task<long> UpsertAsync(ProductSpecification spec, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(spec);
         NormalizeAndValidate(spec);
 
         using var connection = _connectionFactory.CreateConnection();
-        connection.Open();
 
-        using var transaction =
-            connection.BeginTransaction(IsolationLevel.Serializable);
-
-        try
-        {
-            const string findSql = @"
-                SELECT SpecificationId
-                FROM dbo.ProductSpecifications WITH (UPDLOCK, HOLDLOCK)
-                WHERE ProductId = @ProductId
-                  AND SpecName = @SpecName;";
-
-            long? existingSpecId =
-                await connection.QuerySingleOrDefaultAsync<long?>(
-                    findSql,
-                    new
-                    {
-                        spec.ProductId,
-                        spec.SpecName
-                    },
-                    transaction);
-
-            long resultId;
-
-            if (existingSpecId.HasValue)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
             {
-                const string updateSql = @"
-                    UPDATE dbo.ProductSpecifications
-                    SET SpecValue = @SpecValue,
-                        DisplayOrder = @DisplayOrder
-                    WHERE SpecificationId = @SpecificationId;";
+                const string findSql = """
+                    SELECT SpecificationId
+                    FROM dbo.ProductSpecifications WITH (UPDLOCK, HOLDLOCK)
+                    WHERE ProductId = @ProductId
+                      AND SpecName = @SpecName;
+                    """;
 
-                await connection.ExecuteAsync(
-                    updateSql,
-                    new
-                    {
-                        SpecificationId = existingSpecId.Value,
-                        spec.SpecValue,
-                        spec.DisplayOrder
-                    },
-                    transaction);
+                long? existingSpecId = await conn.QuerySingleOrDefaultAsync<long?>(
+                    new CommandDefinition(
+                        findSql,
+                        new { spec.ProductId, spec.SpecName },
+                        transaction: transaction,
+                        cancellationToken: ct));
 
-                resultId = existingSpecId.Value;
-            }
-            else
-            {
-                const string insertSql = @"
+                if (existingSpecId.HasValue)
+                {
+                    const string updateSql = """
+                        UPDATE dbo.ProductSpecifications
+                        SET SpecValue = @SpecValue,
+                            DisplayOrder = @DisplayOrder
+                        WHERE SpecificationId = @SpecificationId;
+                        """;
+
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            updateSql,
+                            new
+                            {
+                                SpecificationId = existingSpecId.Value,
+                                spec.SpecValue,
+                                spec.DisplayOrder
+                            },
+                            transaction: transaction,
+                            cancellationToken: ct));
+
+                    return existingSpecId.Value;
+                }
+
+                const string insertSql = """
                     INSERT INTO dbo.ProductSpecifications
                     (
                         ProductId,
@@ -132,30 +140,23 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
                         @DisplayOrder
                     );
 
-                    SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+                    SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+                    """;
 
-                resultId = await connection.ExecuteScalarAsync<long>(
-                    insertSql,
-                    spec,
-                    transaction);
-            }
-
-            transaction.Commit();
-
-            return resultId;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                return await conn.ExecuteScalarAsync<long>(
+                    new CommandDefinition(insertSql, spec, transaction: transaction, cancellationToken: ct));
+            },
+            cancellationToken);
     }
 
     /// <summary>
     /// Replaces all specifications belonging to a product.
     /// The operation is atomic.
     /// </summary>
-    public async Task<bool> ReplaceProductSpecificationsAsync(long productId,IEnumerable<ProductSpecification> specifications)
+    public async Task<bool> ReplaceProductSpecificationsAsync(
+        long productId,
+        IEnumerable<ProductSpecification> specifications,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(productId);
         ArgumentNullException.ThrowIfNull(specifications);
@@ -171,9 +172,7 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
         }
 
         var hasDuplicateNames = specificationList
-            .GroupBy(
-                spec => spec.SpecName,
-                StringComparer.OrdinalIgnoreCase)
+            .GroupBy(spec => spec.SpecName, StringComparer.OrdinalIgnoreCase)
             .Any(group => group.Count() > 1);
 
         if (hasDuplicateNames)
@@ -184,149 +183,122 @@ public class ProductSpecificationRepository : IProductSpecificationRepository
         }
 
         using var connection = _connectionFactory.CreateConnection();
-        connection.Open();
 
-        using var transaction =
-            connection.BeginTransaction(IsolationLevel.Serializable);
-
-        try
-        {
-            const string deleteSql = @"
-                DELETE FROM dbo.ProductSpecifications
-                WHERE ProductId = @ProductId;";
-
-            await connection.ExecuteAsync(
-                deleteSql,
-                new { ProductId = productId },
-                transaction);
-
-            const string insertSql = @"
-                INSERT INTO dbo.ProductSpecifications
-                (
-                    ProductId,
-                    SpecName,
-                    SpecValue,
-                    DisplayOrder
-                )
-                VALUES
-                (
-                    @ProductId,
-                    @SpecName,
-                    @SpecValue,
-                    @DisplayOrder
-                );";
-
-            foreach (var spec in specificationList)
+        return await DbTransactionHelper.ExecuteAsync(
+            connection,
+            IsolationLevel.Serializable,
+            async (conn, transaction, ct) =>
             {
-                await connection.ExecuteAsync(
-                    insertSql,
-                    spec,
-                    transaction);
-            }
+                const string deleteSql = """
+                    DELETE FROM dbo.ProductSpecifications
+                    WHERE ProductId = @ProductId;
+                    """;
 
-            transaction.Commit();
+                await conn.ExecuteAsync(
+                    new CommandDefinition(deleteSql, new { ProductId = productId }, transaction: transaction, cancellationToken: ct));
 
-            return true;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
+                const string insertSql = """
+                    INSERT INTO dbo.ProductSpecifications
+                    (
+                        ProductId,
+                        SpecName,
+                        SpecValue,
+                        DisplayOrder
+                    )
+                    VALUES
+                    (
+                        @ProductId,
+                        @SpecName,
+                        @SpecValue,
+                        @DisplayOrder
+                    );
+                    """;
+
+                foreach (var spec in specificationList)
+                {
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(insertSql, spec, transaction: transaction, cancellationToken: ct));
+                }
+
+                return true;
+            },
+            cancellationToken);
     }
 
-    /// <summary>
-    /// Updates an existing specification belonging to a product.
-    /// </summary>
-    public async Task<bool> UpdateAsync(ProductSpecification spec)
+    public async Task<bool> UpdateAsync(ProductSpecification spec, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(spec);
-
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
-            spec.SpecificationId);
-
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.SpecificationId);
         NormalizeAndValidate(spec);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             UPDATE dbo.ProductSpecifications
             SET SpecName = @SpecName,
                 SpecValue = @SpecValue,
                 DisplayOrder = @DisplayOrder
             WHERE SpecificationId = @SpecificationId
-              AND ProductId = @ProductId;";
+              AND ProductId = @ProductId;
+            """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, spec);
+        try
+        {
+            int rowsAffected = await connection.ExecuteAsync(
+                new CommandDefinition(sql, spec, cancellationToken: cancellationToken));
 
-        return rowsAffected > 0;
+            return rowsAffected > 0;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A specification with the same name already exists for this product.");
+        }
     }
 
-    /// <summary>
-    /// Deletes a specification only when it belongs to the specified product.
-    /// </summary>
-    public async Task<bool> DeleteAsync(long specId, long productId)
+    public async Task<bool> DeleteAsync(
+        long specId,
+        long productId,
+        CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(specId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(productId);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
-        const string sql = @"
+        const string sql = """
             DELETE FROM dbo.ProductSpecifications
             WHERE SpecificationId = @SpecId
-              AND ProductId = @ProductId;";
+              AND ProductId = @ProductId;
+            """;
 
         int rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new
-            {
-                SpecId = specId,
-                ProductId = productId
-            });
+            new CommandDefinition(sql, new { SpecId = specId, ProductId = productId }, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }
 
     private static void NormalizeAndValidate(ProductSpecification spec)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
-            spec.ProductId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.ProductId);
 
         if (string.IsNullOrWhiteSpace(spec.SpecName))
-        {
-            throw new ArgumentException(
-                "Specification name is required.",
-                nameof(spec.SpecName));
-        }
+            throw new ArgumentException("Specification name is required.", nameof(spec.SpecName));
 
         if (string.IsNullOrWhiteSpace(spec.SpecValue))
-        {
-            throw new ArgumentException(
-                "Specification value is required.",
-                nameof(spec.SpecValue));
-        }
+            throw new ArgumentException("Specification value is required.", nameof(spec.SpecValue));
 
         spec.SpecName = spec.SpecName.Trim();
         spec.SpecValue = spec.SpecValue.Trim();
 
         if (spec.SpecName.Length > 100)
-        {
-            throw new ArgumentException(
-                "Specification name cannot exceed 100 characters.");
-        }
+            throw new ArgumentException("Specification name cannot exceed 100 characters.");
 
         if (spec.SpecValue.Length > 500)
-        {
-            throw new ArgumentException(
-                "Specification value cannot exceed 500 characters.");
-        }
+            throw new ArgumentException("Specification value cannot exceed 500 characters.");
 
         if (spec.DisplayOrder < 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(spec.DisplayOrder),
-                "Display order cannot be negative.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(spec.DisplayOrder), "Display order cannot be negative.");
     }
 }

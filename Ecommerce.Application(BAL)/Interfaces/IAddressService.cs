@@ -1,24 +1,21 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Addresses;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+﻿using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Addresses;
 
-namespace Ecommerce.Application_BAL_.Interfaces
+namespace Ecommerce.Application_BAL_.Interfaces;
+
+public interface IAddressService
 {
-    public interface IAddressService
-    {
-        Task<AddressDto?> GetByIdAsync(long addressId, long userId);
+    Task<AddressDto?> GetByIdAsync(long addressId, long userId, CancellationToken cancellationToken = default);
 
-        Task<IEnumerable<AddressDto>> GetByUserIdAsync(long userId);
+    Task<IEnumerable<AddressDto>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default);
 
-        Task<AddressDto> CreateAsync(long userId, CreateAddressDto dto);
+    Task<AddressDto> CreateAsync(long userId, CreateAddressDto dto, CancellationToken cancellationToken = default);
 
-        Task<bool> UpdateAsync(long addressId,long userId,UpdateAddressDto dto);
+    Task<bool> UpdateAsync(long addressId, long userId, UpdateAddressDto dto, CancellationToken cancellationToken = default);
 
-        Task<bool> DeleteAsync(long addressId, long userId);
+    Task<bool> DeleteAsync(long addressId, long userId, CancellationToken cancellationToken = default);
 
-        Task<bool> SetDefaultAddressAsync(long addressId, long userId);
-    }
+    Task<bool> SetDefaultAddressAsync(long addressId, long userId, CancellationToken cancellationToken = default);
 }

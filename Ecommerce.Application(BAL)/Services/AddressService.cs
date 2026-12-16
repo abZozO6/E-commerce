@@ -1,4 +1,10 @@
-﻿using Ecommerce.Application_BAL_.DTOs.Addresses;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Ecommerce.Application_BAL_.DTOs.Addresses;
+using Ecommerce.Application_BAL_.Helpers;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
 using Ecommerce.Core.Interfaces;
@@ -8,7 +14,6 @@ namespace Ecommerce.Application_BAL_.Services;
 public class AddressService : IAddressService
 {
     private readonly IAddressRepository _addressRepository;
-
     private readonly IUserRepository _userRepository;
 
     public AddressService(IAddressRepository addressRepository, IUserRepository userRepository)
@@ -19,11 +24,15 @@ public class AddressService : IAddressService
         _userRepository = userRepository
             ?? throw new ArgumentNullException(nameof(userRepository));
     }
-    public async Task<AddressDto?> GetByIdAsync(long addressId, long userId)
+
+    public async Task<AddressDto?> GetByIdAsync(
+        long addressId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateIds(addressId, userId);
 
-        var address = await _addressRepository.GetByIdAsync(addressId);
+        var address = await _addressRepository.GetByIdAsync(addressId, cancellationToken);
 
         if (address is null || address.UserId != userId)
             return null;
@@ -31,17 +40,22 @@ public class AddressService : IAddressService
         return MapToDto(address);
     }
 
-    public async Task<IEnumerable<AddressDto>> GetByUserIdAsync(long userId)
+    public async Task<IEnumerable<AddressDto>> GetByUserIdAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new ArgumentOutOfRangeException(nameof(userId));
 
-        var addresses = await _addressRepository.GetByUserIdAsync(userId);
+        var addresses = await _addressRepository.GetByUserIdAsync(userId, cancellationToken);
 
         return addresses.Select(MapToDto);
     }
 
-    public async Task<AddressDto> CreateAsync(long userId, CreateAddressDto dto)
+    public async Task<AddressDto> CreateAsync(
+        long userId,
+        CreateAddressDto dto,
+        CancellationToken cancellationToken = default)
     {
         if (userId <= 0)
             throw new ArgumentOutOfRangeException(nameof(userId));
@@ -55,13 +69,7 @@ public class AddressService : IAddressService
             dto.Phone,
             dto.BuildingDetails);
 
-        var user = await _userRepository.GetByIdAsync(userId);
-
-        if (user is null)
-            throw new KeyNotFoundException("User was not found.");
-
-        if (user.IsDeleted || !user.IsActive)
-            throw new InvalidOperationException("User account is inactive or unavailable.");
+        await UserValidationHelper.EnsureActiveUserAsync(_userRepository, userId, cancellationToken);
 
         var address = new Address
         {
@@ -74,20 +82,21 @@ public class AddressService : IAddressService
             IsDefault = dto.IsDefault
         };
 
-        long addressId = await _addressRepository.CreateAsync(address);
+        long addressId = await _addressRepository.CreateAsync(address, cancellationToken);
 
-        var createdAddress = await _addressRepository.GetByIdAsync(addressId);
+        var createdAddress = await _addressRepository.GetByIdAsync(addressId, cancellationToken);
 
         if (createdAddress is null)
-        {
-            throw new InvalidOperationException(
-                "The address was created but could not be retrieved.");
-        }
+            throw new InvalidOperationException("The address was created but could not be retrieved.");
 
         return MapToDto(createdAddress);
     }
 
-    public async Task<bool> UpdateAsync(long addressId,long userId,UpdateAddressDto dto)
+    public async Task<bool> UpdateAsync(
+        long addressId,
+        long userId,
+        UpdateAddressDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateIds(addressId, userId);
         ArgumentNullException.ThrowIfNull(dto);
@@ -99,8 +108,7 @@ public class AddressService : IAddressService
             dto.Phone,
             dto.BuildingDetails);
 
-        var existingAddress =
-            await _addressRepository.GetByIdAsync(addressId);
+        var existingAddress = await _addressRepository.GetByIdAsync(addressId, cancellationToken);
 
         if (existingAddress is null || existingAddress.UserId != userId)
             return false;
@@ -109,32 +117,37 @@ public class AddressService : IAddressService
         existingAddress.City = dto.City.Trim();
         existingAddress.Street = dto.Street.Trim();
         existingAddress.Phone = dto.Phone.Trim();
-        existingAddress.BuildingDetails =
-            NormalizeOptionalText(dto.BuildingDetails);
+        existingAddress.BuildingDetails = NormalizeOptionalText(dto.BuildingDetails);
 
-        return await _addressRepository.UpdateAsync(existingAddress);
+        return await _addressRepository.UpdateAsync(existingAddress, cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(long addressId, long userId)
+    public async Task<bool> DeleteAsync(
+        long addressId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateIds(addressId, userId);
 
-        return await _addressRepository.DeleteAsync(addressId, userId);
+        return await _addressRepository.DeleteAsync(addressId, userId, cancellationToken);
     }
 
-    public async Task<bool> SetDefaultAddressAsync(long addressId, long userId)
+    public async Task<bool> SetDefaultAddressAsync(
+        long addressId,
+        long userId,
+        CancellationToken cancellationToken = default)
     {
         ValidateIds(addressId, userId);
 
-        var existingAddress = await _addressRepository.GetByIdAsync(addressId);
+        var existingAddress = await _addressRepository.GetByIdAsync(addressId, cancellationToken);
 
         if (existingAddress is null || existingAddress.UserId != userId)
             return false;
 
         if (existingAddress.IsDefault)
-            return true; 
+            return true;
 
-        return await _addressRepository.SetDefaultAddressAsync(addressId, userId);
+        return await _addressRepository.SetDefaultAddressAsync(addressId, userId, cancellationToken);
     }
 
     private static void ValidateIds(long addressId, long userId)
@@ -157,30 +170,25 @@ public class AddressService : IAddressService
             throw new ArgumentException("City is required.");
 
         if (city.Trim().Length > 100)
-            throw new ArgumentException(
-                "City cannot exceed 100 characters.");
+            throw new ArgumentException("City cannot exceed 100 characters.");
 
         if (string.IsNullOrWhiteSpace(street))
             throw new ArgumentException("Street is required.");
 
         if (street.Trim().Length > 200)
-            throw new ArgumentException(
-                "Street cannot exceed 200 characters.");
+            throw new ArgumentException("Street cannot exceed 200 characters.");
 
         if (string.IsNullOrWhiteSpace(phone))
             throw new ArgumentException("Phone is required.");
 
         if (phone.Trim().Length > 30)
-            throw new ArgumentException(
-                "Phone cannot exceed 30 characters.");
+            throw new ArgumentException("Phone cannot exceed 30 characters.");
 
         if (label?.Trim().Length > 50)
-            throw new ArgumentException(
-                "Label cannot exceed 50 characters.");
+            throw new ArgumentException("Label cannot exceed 50 characters.");
 
         if (buildingDetails?.Trim().Length > 200)
-            throw new ArgumentException(
-                "Building details cannot exceed 200 characters.");
+            throw new ArgumentException("Building details cannot exceed 200 characters.");
     }
 
     private static string? NormalizeOptionalText(string? value)

@@ -332,167 +332,176 @@ internal static class ContractTestSuite
     private sealed class SpyCartItemService : ICartItemService
     {
         public int AddItemCalls { get; private set; }
-        public Task<IEnumerable<CartItemDto>> GetMyCartItemsAsync(long userId) => throw new NotImplementedException();
-        public Task<IEnumerable<CartItemDetailsDto>> GetMyCartDetailsAsync(long userId) => throw new NotImplementedException();
-        public Task<CartItemDto> AddItemAsync(long userId, AddCartItemDto dto) { AddItemCalls++; throw new NotImplementedException(); }
-        public Task<bool> UpdateQuantityAsync(long userId, long cartItemId, UpdateCartItemQuantityDto dto) => throw new NotImplementedException();
-        public Task<bool> RemoveItemAsync(long userId, long cartItemId) => throw new NotImplementedException();
-        public Task<bool> ClearCartAsync(long userId) => throw new NotImplementedException();
+        public Task<IEnumerable<CartItemDto>> GetMyCartItemsAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<CartItemDetailsDto>> GetMyCartDetailsAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CartItemDto> AddItemAsync(long userId, AddCartItemDto dto, CancellationToken cancellationToken = default) { AddItemCalls++; throw new NotImplementedException(); }
+        public Task<bool> UpdateQuantityAsync(long userId, long cartItemId, UpdateCartItemQuantityDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> RemoveItemAsync(long userId, long cartItemId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ClearCartAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubCouponService : ICouponService
     {
         public int ValidateCalls { get; private set; }
-        public Task<IEnumerable<CouponDto>> GetAllAsync() => throw new NotImplementedException();
-        public Task<CouponDto?> GetByIdAsync(long couponId) => throw new NotImplementedException();
-        public Task<CouponDto?> GetByCodeAsync(string code) => throw new NotImplementedException();
-        public Task<long> CreateAsync(CreateCouponDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long couponId, UpdateCouponDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long couponId) => throw new NotImplementedException();
-        public Task<CouponValidationDto> ValidateCouponAsync(string code, decimal orderAmount) { ValidateCalls++; throw new NotImplementedException(); }
+        public Task<IEnumerable<CouponDto>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CouponDto?> GetByIdAsync(long couponId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CouponDto?> GetByCodeAsync(string code, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(CreateCouponDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long couponId, UpdateCouponDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long couponId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CouponValidationDto> ValidateCouponAsync(string code, decimal orderAmount, CancellationToken cancellationToken = default) { ValidateCalls++; throw new NotImplementedException(); }
     }
 
     private sealed class StubOrderService : IOrderService
     {
-        public Task<IEnumerable<OrderDto>> GetMyOrdersAsync(long userId) => throw new NotImplementedException();
-        public Task<OrderDto?> GetMyOrderByIdAsync(long orderId, long userId) => throw new NotImplementedException();
-        public Task<long> CreateAsync(long userId, CreateOrderDto dto) => throw new NotImplementedException();
-        public Task<bool> CancelMyOrderAsync(long orderId, long userId) => throw new NotImplementedException();
-        public Task<IEnumerable<OrderDto>> GetAllOrdersAsync(string? status = null) => throw new NotImplementedException();
-        public Task<OrderDto?> GetOrderByIdAsync(long orderId) => throw new NotImplementedException();
-        public Task<OrderStatusUpdateResult> AdminUpdateStatusAsync(long orderId, long adminUserId, AdminUpdateOrderStatusDto dto) =>
+        public Task<IEnumerable<OrderDto>> GetMyOrdersAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<OrderDto>> GetMyOrdersPagedAsync(long userId, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderDto?> GetMyOrderByIdAsync(long orderId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(long userId, CreateOrderDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderCancellationResult> CancelMyOrderAsync(long orderId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<OrderDto>> GetAllOrdersAsync(string? status = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<OrderDto>> GetAllOrdersPagedAsync(string? status = null, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderDto?> GetOrderByIdAsync(long orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderStatusUpdateResult> AdminUpdateStatusAsync(long orderId, long adminUserId, AdminUpdateOrderStatusDto dto, CancellationToken cancellationToken = default) =>
             Task.FromResult(OrderStatusUpdateResult.InvalidTransition);
-        public Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(long orderId) => throw new NotImplementedException();
+        public Task<IEnumerable<OrderStatusAuditLogDto>> GetAuditLogsAsync(long orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubPaymentService : IPaymentService
     {
-        public Task<InitiatePaymentResult> InitiatePaymentAsync(long orderId, long userId, CreatePaymentDto dto) => throw new NotImplementedException();
-        public Task<InitiatePaymentResult> RetryPaymentAsync(long orderId, long userId, CreatePaymentDto dto) => throw new NotImplementedException();
-        public Task<PaymentDto?> GetMyPaymentByIdAsync(long paymentId, long userId) => throw new NotImplementedException();
-        public Task<IEnumerable<PaymentDto>> GetMyPaymentsByOrderIdAsync(long orderId, long userId) => throw new NotImplementedException();
-        public Task<IEnumerable<PaymentDto>> GetAllAsync(string? status = null) => throw new NotImplementedException();
-        public Task<PaymentStatusUpdateResult> AdminUpdateStatusAsync(long paymentId, long adminUserId, AdminUpdatePaymentStatusDto dto) => throw new NotImplementedException();
-        public Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(long orderId, long adminUserId, CollectCodPaymentDto dto) => throw new NotImplementedException();
-        public Task<PaymentStatusUpdateResult> RefundAsync(long paymentId, long adminUserId, string reason) => throw new NotImplementedException();
-        public Task<bool> HandleVerifiedCallbackAsync(long paymentId, string newStatus, string? transactionReference = null) => throw new NotImplementedException();
-        public Task<bool> ProcessWebhookAsync(string payload, string signature) => throw new NotImplementedException();
-        public Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(long paymentId) => throw new NotImplementedException();
+        public Task<InitiatePaymentResult> InitiatePaymentAsync(long orderId, long userId, CreatePaymentDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<InitiatePaymentResult> RetryPaymentAsync(long orderId, long userId, CreatePaymentDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PaymentDto?> GetMyPaymentByIdAsync(long paymentId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<PaymentDto>> GetMyPaymentsByOrderIdAsync(long orderId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<PaymentDto>> GetAllAsync(string? status = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<PaymentDto>> GetPagedAsync(string? status = null, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PaymentStatusUpdateResult> AdminUpdateStatusAsync(long paymentId, long adminUserId, AdminUpdatePaymentStatusDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PaymentStatusUpdateResult> CollectCodPaymentAsync(long orderId, long adminUserId, CollectCodPaymentDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PaymentStatusUpdateResult> RefundAsync(long paymentId, long adminUserId, string reason, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HandleVerifiedCallbackAsync(long paymentId, string newStatus, string? transactionReference = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ProcessWebhookAsync(string payload, string signature, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ProcessWebhookAsync(string payload, string signature, string? timestampHeader, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<PaymentStatusAuditLogDto>> GetAuditLogsAsync(long paymentId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubProductService : IProductService
     {
-        public Task<PublicProductDetailsDto?> GetByIdAsync(long productId) =>
+        public Task<PublicProductDetailsDto?> GetByIdAsync(long productId, CancellationToken cancellationToken = default) =>
             throw new Exception("SecretInternalDbFailure connection leaked");
-        public Task<ProductDto?> GetByIdForAdminAsync(long productId) => throw new NotImplementedException();
-        public Task<PublicProductDetailsDto?> GetBySlugAsync(string slug) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductDto>> GetAllAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<ProductDto>> GetActiveFilteredAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductCardDto>> GetCatalogAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, bool? inStock = null, string? sortBy = null, int pageNumber = 1, int pageSize = 12) => throw new NotImplementedException();
-        public Task<ProductDto> CreateAsync(CreateProductDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long productId, UpdateProductDto dto) => throw new NotImplementedException();
-        public Task<bool> AdjustStockAsync(long productId, AdjustStockDto dto) => throw new NotImplementedException();
-        public Task<bool> SetActiveStatusAsync(long productId, bool isActive) => throw new NotImplementedException();
-        public Task<PublicProductDetailsDto?> GetDetailsByIdAsync(long productId) => throw new NotImplementedException();
-        public Task<ProductDetailsDto?> GetDetailsByIdForAdminAsync(long productId) => throw new NotImplementedException();
+        public Task<ProductDto?> GetByIdForAdminAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PublicProductDetailsDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductDto>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductDto>> GetAllPagedAsync(int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductDto>> GetActiveFilteredAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductCardDto>> GetCatalogAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, bool? inStock = null, string? sortBy = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductDto> CreateAsync(CreateProductDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long productId, UpdateProductDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> AdjustStockAsync(long productId, AdjustStockDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SetActiveStatusAsync(long productId, bool isActive, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PublicProductDetailsDto?> GetDetailsByIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductDetailsDto?> GetDetailsByIdForAdminAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubAuthService : IAuthService
     {
-        public Task<Ecommerce.Application_BAL_.DTOs.Auth.AuthResponseDto> RegisterAsync(Ecommerce.Application_BAL_.DTOs.Auth.RegisterDto dto) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Auth.AuthResponseDto> LoginAsync(Ecommerce.Application_BAL_.DTOs.Auth.LoginDto dto) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Auth.AuthResponseDto> RegisterAsync(Ecommerce.Application_BAL_.DTOs.Auth.RegisterDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Auth.AuthResponseDto> LoginAsync(Ecommerce.Application_BAL_.DTOs.Auth.LoginDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubUserService : IUserService
     {
-        public Task<UserProfileDto> GetMyProfileAsync(long userId) => throw new NotImplementedException();
-        public Task<UserProfileDto> UpdateMyProfileAsync(long userId, UpdateUserProfileDto dto) => throw new NotImplementedException();
-        public Task ChangeMyPasswordAsync(long userId, ChangePasswordDto dto) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<AdminUserDto>> GetUsersAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12) => throw new NotImplementedException();
-        public Task<AdminUserDto?> GetUserByIdForAdminAsync(long userId) => throw new NotImplementedException();
-        public Task<bool> SetUserActiveStatusAsync(long actingAdminUserId, long targetUserId, UpdateUserStatusDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateUserRoleAsync(long actingAdminUserId, long targetUserId, UpdateUserRoleDto dto) => throw new NotImplementedException();
+        public Task<UserProfileDto> GetMyProfileAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<UserProfileDto> UpdateMyProfileAsync(long userId, UpdateUserProfileDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task ChangeMyPasswordAsync(long userId, ChangePasswordDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<AdminUserDto>> GetUsersAsync(string? role = null, bool? isActive = null, string? searchTerm = null, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<AdminUserDto?> GetUserByIdForAdminAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SetUserActiveStatusAsync(long actingAdminUserId, long targetUserId, UpdateUserStatusDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateUserRoleAsync(long actingAdminUserId, long targetUserId, UpdateUserRoleDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubCategoryService : ICategoryService
     {
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetAllActiveAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetAllAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetRootCategoriesAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetSubCategoriesAsync(long parentCategoryId) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto?> GetByIdAsync(long categoryId) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto?> GetBySlugAsync(string slug) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto> CreateAsync(Ecommerce.Application_BAL_.DTOs.Categories.CreateCategoryDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long categoryId, Ecommerce.Application_BAL_.DTOs.Categories.UpdateCategoryDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long categoryId) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetAllActiveAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetRootCategoriesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto>> GetSubCategoriesAsync(long parentCategoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto?> GetByIdAsync(long categoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Categories.CategoryDto> CreateAsync(Ecommerce.Application_BAL_.DTOs.Categories.CreateCategoryDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long categoryId, Ecommerce.Application_BAL_.DTOs.Categories.UpdateCategoryDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long categoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubBrandService : IBrandService
     {
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto>> GetAllActiveAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto>> GetAllAsync() => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto?> GetByIdAsync(long brandId) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto?> GetBySlugAsync(string slug) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto> CreateAsync(Ecommerce.Application_BAL_.DTOs.Brands.CreateBrandDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long brandId, Ecommerce.Application_BAL_.DTOs.Brands.UpdateBrandDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long brandId) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto>> GetAllActiveAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto?> GetByIdAsync(long brandId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Brands.BrandDto> CreateAsync(Ecommerce.Application_BAL_.DTOs.Brands.CreateBrandDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long brandId, Ecommerce.Application_BAL_.DTOs.Brands.UpdateBrandDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long brandId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubAddressService : IAddressService
     {
-        public Task<AddressDto?> GetByIdAsync(long addressId, long userId) => throw new NotImplementedException();
-        public Task<IEnumerable<AddressDto>> GetByUserIdAsync(long userId) => throw new NotImplementedException();
-        public Task<AddressDto> CreateAsync(long userId, CreateAddressDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long addressId, long userId, UpdateAddressDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long addressId, long userId) => throw new NotImplementedException();
-        public Task<bool> SetDefaultAddressAsync(long addressId, long userId) => throw new NotImplementedException();
+        public Task<AddressDto?> GetByIdAsync(long addressId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<AddressDto>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<AddressDto> CreateAsync(long userId, CreateAddressDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long addressId, long userId, UpdateAddressDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long addressId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SetDefaultAddressAsync(long addressId, long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubCartService : ICartService
     {
-        public Task<Ecommerce.Application_BAL_.DTOs.Carts.CartDto?> GetByUserIdAsync(long userId) => throw new NotImplementedException();
-        public Task<Ecommerce.Application_BAL_.DTOs.Carts.CartDto> GetOrCreateAsync(long userId) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long userId) => throw new NotImplementedException();
-        public Task<bool> TouchUpdatedAtAsync(long userId) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Carts.CartDto?> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Carts.CartDto> GetOrCreateAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> TouchUpdatedAtAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubInventoryService : IInventoryTransactionService
     {
-        public Task<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto?> GetByIdAsync(long transactionId) => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto>> GetByProductIdAsync(long productId) => throw new NotImplementedException();
-        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto>> GetByOrderIdAsync(long orderId) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto?> GetByIdAsync(long transactionId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto>> GetByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto>> GetPagedByProductIdAsync(long productId, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Ecommerce.Application_BAL_.DTOs.Inventory.InventoryTransactionDto>> GetByOrderIdAsync(long orderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubImageService : IProductImageService
     {
-        public Task<ProductImageDto?> GetByIdAsync(long imageId) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductImageDto>> GetByProductIdAsync(long productId) => throw new NotImplementedException();
-        public Task<ProductImageDto?> GetMainImageByProductIdAsync(long productId) => throw new NotImplementedException();
-        public Task<ProductImageDto> CreateAsync(long productId, CreateProductImageDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long productId, long imageId, UpdateProductImageDto dto) => throw new NotImplementedException();
-        public Task<bool> SetMainImageAsync(long productId, long imageId) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long productId, long imageId) => throw new NotImplementedException();
+        public Task<ProductImageDto?> GetByIdAsync(long imageId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductImageDto>> GetByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductImageDto?> GetMainImageByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductImageDto> CreateAsync(long productId, CreateProductImageDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long productId, long imageId, UpdateProductImageDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SetMainImageAsync(long productId, long imageId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long productId, long imageId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubReviewService : IProductReviewService
     {
-        public Task<ProductReviewDto?> GetByIdAsync(long reviewId) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductReviewDto>> GetByProductIdAsync(long productId) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductReviewDto>> GetByUserIdAsync(long userId) => throw new NotImplementedException();
-        public Task<ProductRatingSummaryDto> GetRatingSummaryAsync(long productId) => throw new NotImplementedException();
-        public Task<ProductReviewDto> CreateAsync(long productId, long userId, CreateProductReviewDto dto) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long productId, long reviewId, long userId, UpdateProductReviewDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long productId, long reviewId, long userId, bool isAdmin = false) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductReviewDetailsDto>> GetDetailsByProductIdAsync(long productId) => throw new NotImplementedException();
+        public Task<ProductReviewDto?> GetByIdAsync(long reviewId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductReviewDto>> GetByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductReviewDto>> GetPagedByProductIdAsync(long productId, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductReviewDto>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductReviewDto>> GetPagedByUserIdAsync(long userId, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductRatingSummaryDto> GetRatingSummaryAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductReviewDto> CreateAsync(long productId, long userId, CreateProductReviewDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long productId, long reviewId, long userId, UpdateProductReviewDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long productId, long reviewId, long userId, bool isAdmin = false, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductReviewDetailsDto>> GetDetailsByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Ecommerce.Application_BAL_.DTOs.Common.PagedResult<ProductReviewDetailsDto>> GetPagedDetailsByProductIdAsync(long productId, int pageNumber = 1, int pageSize = 20, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubSpecService : IProductSpecificationService
     {
-        public Task<ProductSpecificationDto?> GetByIdAsync(long specId) => throw new NotImplementedException();
-        public Task<IEnumerable<ProductSpecificationDto>> GetByProductIdAsync(long productId) => throw new NotImplementedException();
-        public Task<ProductSpecificationDto> UpsertAsync(long productId, UpsertProductSpecificationDto dto) => throw new NotImplementedException();
-        public Task<bool> ReplaceProductSpecificationsAsync(long productId, IEnumerable<UpsertProductSpecificationDto> specifications) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(long productId, long specId, UpsertProductSpecificationDto dto) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long productId, long specId) => throw new NotImplementedException();
+        public Task<ProductSpecificationDto?> GetByIdAsync(long specId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<ProductSpecificationDto>> GetByProductIdAsync(long productId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductSpecificationDto> UpsertAsync(long productId, UpsertProductSpecificationDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ReplaceProductSpecificationsAsync(long productId, IEnumerable<UpsertProductSpecificationDto> specifications, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(long productId, long specId, UpsertProductSpecificationDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long productId, long specId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

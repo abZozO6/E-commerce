@@ -1,7 +1,12 @@
-﻿
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Ecommerce.Application_BAL_.DTOs.Coupons;
 using Ecommerce.Application_BAL_.Interfaces;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Helpers;
 using Ecommerce.Core.Interfaces;
 
 namespace Ecommerce.Application_BAL_.Services;
@@ -19,33 +24,33 @@ public class CouponService : ICouponService
             ?? throw new ArgumentNullException(nameof(couponRepository));
     }
 
-    public async Task<IEnumerable<CouponDto>> GetAllAsync()
+    public async Task<IEnumerable<CouponDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        var coupons = await _couponRepository.GetAllAsync();
+        var coupons = await _couponRepository.GetAllAsync(cancellationToken);
 
         return coupons.Select(MapToDto);
     }
 
-    public async Task<CouponDto?> GetByIdAsync(long couponId)
+    public async Task<CouponDto?> GetByIdAsync(long couponId, CancellationToken cancellationToken = default)
     {
         ValidateId(couponId, nameof(couponId));
 
-        var coupon = await _couponRepository.GetByIdAsync(couponId);
+        var coupon = await _couponRepository.GetByIdAsync(couponId, cancellationToken);
 
         return coupon is null ? null : MapToDto(coupon);
     }
 
-    public async Task<CouponDto?> GetByCodeAsync(string code)
+    public async Task<CouponDto?> GetByCodeAsync(string code, CancellationToken cancellationToken = default)
     {
         ValidateCode(code);
 
         var normalizedCode = code.Trim().ToUpperInvariant();
-        var coupon = await _couponRepository.GetByCodeAsync(normalizedCode);
+        var coupon = await _couponRepository.GetByCodeAsync(normalizedCode, cancellationToken);
 
         return coupon is null ? null : MapToDto(coupon);
     }
 
-    public async Task<long> CreateAsync(CreateCouponDto dto)
+    public async Task<long> CreateAsync(CreateCouponDto dto, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dto);
 
@@ -61,9 +66,8 @@ public class CouponService : ICouponService
 
         var normalizedCode = dto.Code.Trim().ToUpperInvariant();
 
-        if (await _couponRepository.ExistsByCodeAsync(normalizedCode))
-            throw new InvalidOperationException(
-                "A coupon with this code already exists.");
+        if (await _couponRepository.ExistsByCodeAsync(normalizedCode, cancellationToken: cancellationToken))
+            throw new InvalidOperationException("A coupon with this code already exists.");
 
         var coupon = new Coupon
         {
@@ -78,10 +82,13 @@ public class CouponService : ICouponService
             IsActive = dto.IsActive
         };
 
-        return await _couponRepository.CreateAsync(coupon);
+        return await _couponRepository.CreateAsync(coupon, cancellationToken);
     }
 
-    public async Task<bool> UpdateAsync(long couponId, UpdateCouponDto dto)
+    public async Task<bool> UpdateAsync(
+        long couponId,
+        UpdateCouponDto dto,
+        CancellationToken cancellationToken = default)
     {
         ValidateId(couponId, nameof(couponId));
 
@@ -97,20 +104,15 @@ public class CouponService : ICouponService
             dto.ExpiresAt,
             dto.UsageLimit);
 
-        var existingCoupon = await _couponRepository.GetByIdAsync(couponId);
+        var existingCoupon = await _couponRepository.GetByIdAsync(couponId, cancellationToken);
 
         if (existingCoupon is null)
             return false;
 
         var normalizedCode = dto.Code.Trim().ToUpperInvariant();
 
-        if (await _couponRepository.ExistsByCodeAsync(
-            normalizedCode,
-            couponId))
-        {
-            throw new InvalidOperationException(
-                "A coupon with this code already exists.");
-        }
+        if (await _couponRepository.ExistsByCodeAsync(normalizedCode, couponId, cancellationToken))
+            throw new InvalidOperationException("A coupon with this code already exists.");
 
         existingCoupon.Code = normalizedCode;
         existingCoupon.DiscountType = NormalizeDiscountType(dto.DiscountType);
@@ -122,36 +124,33 @@ public class CouponService : ICouponService
         existingCoupon.UsageLimit = dto.UsageLimit;
         existingCoupon.IsActive = dto.IsActive;
 
-        return await _couponRepository.UpdateAsync(existingCoupon);
+        return await _couponRepository.UpdateAsync(existingCoupon, cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(long couponId)
+    public async Task<bool> DeleteAsync(long couponId, CancellationToken cancellationToken = default)
     {
         ValidateId(couponId, nameof(couponId));
 
-        var coupon = await _couponRepository.GetByIdAsync(couponId);
+        var coupon = await _couponRepository.GetByIdAsync(couponId, cancellationToken);
 
         if (coupon is null)
             return false;
 
-        var usageCount = await _couponRepository.GetUsageCountAsync(couponId);
+        var usageCount = await _couponRepository.GetUsageCountAsync(couponId, cancellationToken);
 
         if (usageCount > 0)
         {
             throw new InvalidOperationException(
-                "This coupon has been used and cannot be deleted. " +
-                "Deactivate it instead.");
+                "This coupon has been used and cannot be deleted. Deactivate it instead.");
         }
 
-        return await _couponRepository.DeleteAsync(couponId);
+        return await _couponRepository.DeleteAsync(couponId, cancellationToken);
     }
 
-    /// <summary>
-    /// Validates a coupon against the order amount and calculates the discount.
-    /// </summary>
     public async Task<CouponValidationDto> ValidateCouponAsync(
         string code,
-        decimal orderAmount)
+        decimal orderAmount,
+        CancellationToken cancellationToken = default)
     {
         ValidateCode(code);
 
@@ -162,35 +161,23 @@ public class CouponService : ICouponService
 
         var normalizedCode = code.Trim().ToUpperInvariant();
 
-        var coupon = await _couponRepository.GetByCodeAsync(normalizedCode);
+        var coupon = await _couponRepository.GetByCodeAsync(normalizedCode, cancellationToken);
 
-        if (coupon is null)
+        if (coupon is null || !coupon.IsActive)
             return InvalidCoupon();
 
-        if (!coupon.IsActive)
-            return InvalidCoupon();
-
-        var now = DateTime.UtcNow;
-
-        if (now < coupon.StartsAt)
-            return InvalidCoupon();
-
-        if (now > coupon.ExpiresAt)
+        if (!CouponDiscountCalculator.IsWithinValidityWindow(coupon.StartsAt, coupon.ExpiresAt))
             return InvalidCoupon();
 
         if (orderAmount < coupon.MinOrderAmount)
             return InvalidCoupon();
 
-        var usageCount = await _couponRepository.GetUsageCountAsync(
-            coupon.CouponId);
+        var usageCount = await _couponRepository.GetUsageCountAsync(coupon.CouponId, cancellationToken);
 
-        if (coupon.UsageLimit.HasValue &&
-            usageCount >= coupon.UsageLimit.Value)
-        {
+        if (coupon.UsageLimit.HasValue && usageCount >= coupon.UsageLimit.Value)
             return InvalidCoupon();
-        }
 
-        var discountAmount = CalculateDiscount(coupon, orderAmount);
+        var discountAmount = CouponDiscountCalculator.CalculateDiscount(coupon, orderAmount);
 
         return new CouponValidationDto
         {
@@ -200,38 +187,6 @@ public class CouponService : ICouponService
             DiscountAmount = discountAmount,
             FinalAmount = orderAmount - discountAmount
         };
-    }
-
-    private static decimal CalculateDiscount(
-        Coupon coupon,
-        decimal orderAmount)
-    {
-        decimal discountAmount;
-
-        if (coupon.DiscountType == "Percentage")
-        {
-            discountAmount =
-                orderAmount * coupon.DiscountValue / 100m;
-        }
-        else
-        {
-            discountAmount = coupon.DiscountValue;
-        }
-
-        if (coupon.MaxDiscountAmount.HasValue)
-        {
-            discountAmount = Math.Min(
-                discountAmount,
-                coupon.MaxDiscountAmount.Value);
-        }
-
-        // A discount must never exceed the order amount.
-        discountAmount = Math.Min(discountAmount, orderAmount);
-
-        return decimal.Round(
-            discountAmount,
-            2,
-            MidpointRounding.AwayFromZero);
     }
 
     private static void ValidateCouponData(
@@ -247,61 +202,41 @@ public class CouponService : ICouponService
         ValidateCode(code);
 
         if (code.Trim().Length > 50)
-            throw new ArgumentException(
-                "Coupon code cannot exceed 50 characters.");
+            throw new ArgumentException("Coupon code cannot exceed 50 characters.");
 
         if (string.IsNullOrWhiteSpace(discountType))
-            throw new ArgumentException(
-                "Discount type is required.");
+            throw new ArgumentException("Discount type is required.");
 
         var normalizedType = NormalizeDiscountType(discountType);
 
         if (normalizedType == "Percentage" && discountValue > 100)
-            throw new ArgumentException(
-                "Percentage discount cannot exceed 100.");
+            throw new ArgumentException("Percentage discount cannot exceed 100.");
 
         if (discountValue <= 0)
-            throw new ArgumentException(
-                "Discount value must be greater than zero.");
+            throw new ArgumentException("Discount value must be greater than zero.");
 
         if (minOrderAmount < 0)
-            throw new ArgumentException(
-                "Minimum order amount cannot be negative.");
+            throw new ArgumentException("Minimum order amount cannot be negative.");
 
-        if (maxDiscountAmount.HasValue &&
-            maxDiscountAmount.Value <= 0)
-        {
-            throw new ArgumentException(
-                "Maximum discount amount must be greater than zero.");
-        }
+        if (maxDiscountAmount.HasValue && maxDiscountAmount.Value < 0)
+            throw new ArgumentException("Maximum discount amount cannot be negative.");
 
         if (expiresAt <= startsAt)
-            throw new ArgumentException(
-                "Expiration date must be later than the start date.");
+            throw new ArgumentException("Expiration date must be later than the start date.");
 
         if (usageLimit.HasValue && usageLimit.Value <= 0)
-            throw new ArgumentException(
-                "Usage limit must be greater than zero.");
+            throw new ArgumentException("Usage limit must be greater than zero.");
     }
 
     private static string NormalizeDiscountType(string discountType)
     {
-        if (discountType.Trim().Equals(
-            "Percentage",
-            StringComparison.OrdinalIgnoreCase))
-        {
+        if (discountType.Trim().Equals("Percentage", StringComparison.OrdinalIgnoreCase))
             return "Percentage";
-        }
 
-        if (discountType.Trim().Equals(
-            "Fixed",
-            StringComparison.OrdinalIgnoreCase))
-        {
+        if (discountType.Trim().Equals("Fixed", StringComparison.OrdinalIgnoreCase))
             return "Fixed";
-        }
 
-        throw new ArgumentException(
-            "Discount type must be Percentage or Fixed.");
+        throw new ArgumentException("Discount type must be Percentage or Fixed.");
     }
 
     private static void ValidateCode(string code)
@@ -310,16 +245,13 @@ public class CouponService : ICouponService
             throw new ArgumentException("Coupon code is required.");
 
         if (code.Trim().Length > 50)
-            throw new ArgumentException(
-                "Coupon code cannot exceed 50 characters.");
+            throw new ArgumentException("Coupon code cannot exceed 50 characters.");
     }
 
     private static void ValidateId(long id, string paramName)
     {
         if (id <= 0)
-            throw new ArgumentOutOfRangeException(
-                paramName,
-                $"Invalid {paramName}.");
+            throw new ArgumentOutOfRangeException(paramName, $"Invalid {paramName}.");
     }
 
     private static CouponDto MapToDto(Coupon coupon)

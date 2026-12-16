@@ -1,8 +1,12 @@
-﻿
+﻿using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Dapper;
 using Ecommerce.Core.Entities;
+using Ecommerce.Core.Exceptions;
 using Ecommerce.Core.Interfaces;
 using Ecommerce.Infrastructure_DAL_.Data;
+using Microsoft.Data.SqlClient;
 
 namespace Ecommerce.Infrastructure_DAL_.Repositories;
 
@@ -15,12 +19,10 @@ public class BrandRepository : IBrandRepository
         _connectionFactory = connectionFactory;
     }
 
-    /// <summary>
-    /// Retrieves all active, non-deleted brands.
-    /// </summary>
-    public async Task<IEnumerable<Brand>> GetAllActiveAsync()
+    public async Task<IEnumerable<Brand>> GetAllActiveAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT BrandId, Name, Slug, LogoUrl, IsActive, IsDeleted
@@ -30,15 +32,13 @@ public class BrandRepository : IBrandRepository
             ORDER BY Name ASC;
             """;
 
-        return await connection.QueryAsync<Brand>(sql);
+        return await connection.QueryAsync<Brand>(new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves all non-deleted brands, including inactive brands.
-    /// </summary>
-    public async Task<IEnumerable<Brand>> GetAllAsync()
+    public async Task<IEnumerable<Brand>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT BrandId, Name, Slug, LogoUrl, IsActive, IsDeleted
@@ -47,16 +47,13 @@ public class BrandRepository : IBrandRepository
             ORDER BY Name ASC;
             """;
 
-        return await connection.QueryAsync<Brand>(sql);
+        return await connection.QueryAsync<Brand>(new CommandDefinition(sql, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves a non-deleted brand by its identifier.
-    /// Returns null if the brand does not exist.
-    /// </summary>
-    public async Task<Brand?> GetByIdAsync(long brandId)
+    public async Task<Brand?> GetByIdAsync(long brandId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT BrandId, Name, Slug, LogoUrl, IsActive, IsDeleted
@@ -66,17 +63,13 @@ public class BrandRepository : IBrandRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Brand>(
-            sql,
-            new { BrandId = brandId });
+            new CommandDefinition(sql, new { BrandId = brandId }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Retrieves an active, non-deleted brand by its slug.
-    /// Returns null if the brand does not exist or is inactive.
-    /// </summary>
-    public async Task<Brand?> GetBySlugAsync(string slug)
+    public async Task<Brand?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT BrandId, Name, Slug, LogoUrl, IsActive, IsDeleted
@@ -87,20 +80,17 @@ public class BrandRepository : IBrandRepository
             """;
 
         return await connection.QuerySingleOrDefaultAsync<Brand>(
-            sql,
-            new { Slug = slug });
+            new CommandDefinition(sql, new { Slug = slug }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Checks whether a non-deleted brand already uses the specified name or slug.
-    /// An optional brand identifier can be excluded during updates.
-    /// </summary>
     public async Task<bool> ExistsByNameOrSlugAsync(
         string name,
         string slug,
-        long? excludeBrandId = null)
+        long? excludeBrandId = null,
+        CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             SELECT CASE WHEN EXISTS
@@ -115,24 +105,16 @@ public class BrandRepository : IBrandRepository
             """;
 
         return await connection.ExecuteScalarAsync<bool>(
-            sql,
-            new
-            {
-                Name = name,
-                Slug = slug,
-                ExcludeId = excludeBrandId
-            });
+            new CommandDefinition(sql, new { Name = name, Slug = slug, ExcludeId = excludeBrandId }, cancellationToken: cancellationToken));
     }
 
-    /// <summary>
-    /// Creates a new brand and returns its generated identifier.
-    /// </summary>
-    public async Task<long> CreateAsync(Brand brand)
+    public async Task<long> CreateAsync(Brand brand, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(brand);
         NormalizeAndValidate(brand);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             INSERT INTO dbo.Brands
@@ -143,19 +125,24 @@ public class BrandRepository : IBrandRepository
             SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
             """;
 
-        return await connection.ExecuteScalarAsync<long>(sql, brand);
+        try
+        {
+            return await connection.ExecuteScalarAsync<long>(
+                new CommandDefinition(sql, brand, cancellationToken: cancellationToken));
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A brand with the same name or slug already exists.");
+        }
     }
 
-    /// <summary>
-    /// Updates an existing non-deleted brand.
-    /// Returns true if a row was updated.
-    /// </summary>
-    public async Task<bool> UpdateAsync(Brand brand)
+    public async Task<bool> UpdateAsync(Brand brand, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(brand);
         NormalizeAndValidate(brand);
 
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Brands
@@ -167,9 +154,17 @@ public class BrandRepository : IBrandRepository
               AND IsDeleted = 0;
             """;
 
-        int rowsAffected = await connection.ExecuteAsync(sql, brand);
+        try
+        {
+            int rowsAffected = await connection.ExecuteAsync(
+                new CommandDefinition(sql, brand, cancellationToken: cancellationToken));
 
-        return rowsAffected > 0;
+            return rowsAffected > 0;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            throw new ConflictException("A brand with the same name or slug already exists.");
+        }
     }
 
     private static void NormalizeAndValidate(Brand brand)
@@ -191,24 +186,21 @@ public class BrandRepository : IBrandRepository
             throw new ArgumentException("Logo URL cannot exceed 1000 characters.", nameof(brand));
     }
 
-    /// <summary>
-    /// Soft deletes a brand by marking it as deleted.
-    /// Returns true if the brand was successfully deleted.
-    /// </summary>
-    public async Task<bool> DeleteAsync(long brandId)
+    public async Task<bool> DeleteAsync(long brandId, CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
 
         const string sql = """
             UPDATE dbo.Brands
-            SET IsDeleted = 1
+            SET IsDeleted = 1,
+                IsActive = 0
             WHERE BrandId = @BrandId
               AND IsDeleted = 0;
             """;
 
         int rowsAffected = await connection.ExecuteAsync(
-            sql,
-            new { BrandId = brandId });
+            new CommandDefinition(sql, new { BrandId = brandId }, cancellationToken: cancellationToken));
 
         return rowsAffected > 0;
     }

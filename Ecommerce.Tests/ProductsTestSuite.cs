@@ -657,7 +657,7 @@ internal static class ProductsTestSuite
                 using var adminAllReq = new HttpRequestMessage(HttpMethod.Get, "/api/Products/all");
                 adminAllReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
                 using var adminAllResp = await client.SendAsync(adminAllReq);
-                var adminAllItems = JsonSerializer.Deserialize<List<ProductDto>>(
+                var adminAllPaged = JsonSerializer.Deserialize<PagedResult<ProductDto>>(
                     await adminAllResp.Content.ReadAsStringAsync(), JsonOptions)!;
 
                 using var adminIdReq = new HttpRequestMessage(HttpMethod.Get, $"/api/Products/admin/{pInactive}");
@@ -672,10 +672,10 @@ internal static class ProductsTestSuite
                        anonAdminId.StatusCode == HttpStatusCode.Unauthorized &&
                        custResp.StatusCode == HttpStatusCode.Forbidden &&
                        adminAllResp.StatusCode == HttpStatusCode.OK &&
-                       adminAllItems.Any(x => x.ProductId == pInactive && !x.IsActive) &&
+                       adminAllPaged.Items.Any(x => x.ProductId == pInactive && !x.IsActive) &&
                        adminIdResp.StatusCode == HttpStatusCode.OK &&
                        adminDetResp.StatusCode == HttpStatusCode.OK,
-                    "PRD-VIS-02: Admin endpoints require Admin (401/403) and return inactive products via /all, /admin/{id}, /admin/{id}/details");
+                    "PRD-VIS-02: Admin endpoints require Admin (401/403) and return inactive products via /all (paginated), /admin/{id}, /admin/{id}/details");
             }
 
             // PRD-DTO-02: Wire JSON shape check for ProductCardDto + Primary image & review summary
@@ -809,46 +809,50 @@ internal static class ProductsTestSuite
 
     private sealed class StubProductRepository : IProductRepository
     {
-        public Task<Product?> GetByIdAsync(long productId) => Task.FromResult<Product?>(null);
-        public Task<Product?> GetPublicByIdAsync(long productId) => Task.FromResult<Product?>(null);
-        public Task<Product?> GetBySlugAsync(string slug) => Task.FromResult<Product?>(null);
-        public Task<IEnumerable<Product>> GetAllAsync() => Task.FromResult<IEnumerable<Product>>(Array.Empty<Product>());
-        public Task<IEnumerable<Product>> GetActiveFilteredAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null) =>
+        public Task<Product?> GetByIdAsync(long productId, CancellationToken cancellationToken = default) => Task.FromResult<Product?>(null);
+        public Task<IReadOnlyDictionary<long, Product>> GetByIdsAsync(IEnumerable<long> productIds, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<long, Product>>(new Dictionary<long, Product>());
+        public Task<Product?> GetPublicByIdAsync(long productId, CancellationToken cancellationToken = default) => Task.FromResult<Product?>(null);
+        public Task<Product?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<Product?>(null);
+        public Task<IEnumerable<Product>> GetAllAsync(CancellationToken cancellationToken = default) => Task.FromResult<IEnumerable<Product>>(Array.Empty<Product>());
+        public Task<(IReadOnlyList<Product> Items, int TotalCount)> GetPagedAllAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default) =>
+            Task.FromResult<(IReadOnlyList<Product>, int)>((Array.Empty<Product>(), 0));
+        public Task<IEnumerable<Product>> GetActiveFilteredAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, CancellationToken cancellationToken = default) =>
             Task.FromResult<IEnumerable<Product>>(Array.Empty<Product>());
-        public Task<(IReadOnlyList<ProductCatalogItem> Items, int TotalCount)> GetCatalogAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, bool? inStock = null, ProductSortOption sortBy = ProductSortOption.Newest, int pageNumber = 1, int pageSize = 12) =>
+        public Task<(IReadOnlyList<ProductCatalogItem> Items, int TotalCount)> GetCatalogAsync(long? categoryId = null, long? brandId = null, string? searchTerm = null, decimal? minPrice = null, decimal? maxPrice = null, bool? inStock = null, ProductSortOption sortBy = ProductSortOption.Newest, int pageNumber = 1, int pageSize = 12, CancellationToken cancellationToken = default) =>
             Task.FromResult<(IReadOnlyList<ProductCatalogItem>, int)>((Array.Empty<ProductCatalogItem>(), 0));
-        public Task<bool> ExistsBySlugAsync(string slug, long? excludeProductId = null) => Task.FromResult(false);
-        public Task<long> CreateAsync(Product product) => throw new NotImplementedException();
-        public Task<bool> UpdateWithRowVersionAsync(Product product) => throw new NotImplementedException();
-        public Task<bool> AdjustStockWithTransactionAsync(long productId, int quantityChange, string transactionType, string? notes, byte[] rowVersion) => throw new NotImplementedException();
-        public Task<bool> SetActiveStatusAsync(long productId, bool isActive) => throw new NotImplementedException();
-        public Task<ProductDetails?> GetDetailsByIdAsync(long productId, bool includeInactive = false) => Task.FromResult<ProductDetails?>(null);
-        public Task<ProductDetails?> GetPublicDetailsBySlugAsync(string slug) => Task.FromResult<ProductDetails?>(null);
+        public Task<bool> ExistsBySlugAsync(string slug, long? excludeProductId = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<long> CreateAsync(Product product, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateWithRowVersionAsync(Product product, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> AdjustStockWithTransactionAsync(long productId, int quantityChange, string transactionType, string? notes, byte[] rowVersion, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> SetActiveStatusAsync(long productId, bool isActive, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ProductDetails?> GetDetailsByIdAsync(long productId, bool includeInactive = false, CancellationToken cancellationToken = default) => Task.FromResult<ProductDetails?>(null);
+        public Task<ProductDetails?> GetPublicDetailsBySlugAsync(string slug, CancellationToken cancellationToken = default) => Task.FromResult<ProductDetails?>(null);
     }
 
     private sealed class StubCategoryRepository : ICategoryRepository
     {
-        public Task<IEnumerable<Category>> GetAllActiveAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Category>> GetAllAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Category>> GetRootCategoriesAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Category>> GetSubCategoriesAsync(long parentCategoryId) => throw new NotImplementedException();
-        public Task<Category?> GetByIdAsync(long categoryId) => throw new NotImplementedException();
-        public Task<Category?> GetBySlugAsync(string slug) => throw new NotImplementedException();
-        public Task<bool> ExistsBySlugAsync(string slug, long? excludeCategoryId = null) => throw new NotImplementedException();
-        public Task<long> CreateAsync(Category category) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(Category category) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long categoryId) => throw new NotImplementedException();
+        public Task<IEnumerable<Category>> GetAllActiveAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Category>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Category>> GetRootCategoriesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Category>> GetSubCategoriesAsync(long parentCategoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Category?> GetByIdAsync(long categoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Category?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsBySlugAsync(string slug, long? excludeCategoryId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(Category category, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(Category category, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long categoryId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class StubBrandRepository : IBrandRepository
     {
-        public Task<IEnumerable<Brand>> GetAllActiveAsync() => throw new NotImplementedException();
-        public Task<IEnumerable<Brand>> GetAllAsync() => throw new NotImplementedException();
-        public Task<Brand?> GetByIdAsync(long brandId) => throw new NotImplementedException();
-        public Task<Brand?> GetBySlugAsync(string slug) => throw new NotImplementedException();
-        public Task<bool> ExistsByNameOrSlugAsync(string name, string slug, long? excludeBrandId = null) => throw new NotImplementedException();
-        public Task<long> CreateAsync(Brand brand) => throw new NotImplementedException();
-        public Task<bool> UpdateAsync(Brand brand) => throw new NotImplementedException();
-        public Task<bool> DeleteAsync(long brandId) => throw new NotImplementedException();
+        public Task<IEnumerable<Brand>> GetAllActiveAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<IEnumerable<Brand>> GetAllAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Brand?> GetByIdAsync(long brandId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Brand?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsByNameOrSlugAsync(string name, string slug, long? excludeBrandId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<long> CreateAsync(Brand brand, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> UpdateAsync(Brand brand, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> DeleteAsync(long brandId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }
