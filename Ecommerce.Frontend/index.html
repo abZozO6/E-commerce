@@ -9,25 +9,69 @@
     <link rel="stylesheet" href="/css/responsive.css">
 </head>
 <body>
+    <header id="navbar-root"></header>
     <main id="app"></main>
+    <footer id="footer-root"></footer>
 
     <script type="module">
-        import { API_BASE_URL } from '/js/config.js';
+        import { api } from '/js/api.js';
+        import { initNavbar } from '/js/components/navbar.js';
+        import { initFooter } from '/js/components/footer.js';
+        import { showToast, showApiError } from '/js/components/toast.js';
+
+        initNavbar();
+        initFooter();
 
         const app = document.getElementById('app');
-        const statusEl = document.createElement('p');
-        statusEl.textContent = 'Checking API connection...';
-        app.appendChild(statusEl);
+        const section = document.createElement('section');
+        section.className = 'container section stack';
+
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        const header = document.createElement('div');
+        header.className = 'card-header';
+        const title = document.createElement('h1');
+        title.textContent = 'Ecommerce Store';
+        const statusBadge = document.createElement('span');
+        statusBadge.className = 'badge badge-warning';
+        statusBadge.textContent = 'Checking API...';
+        header.appendChild(title);
+        header.appendChild(statusBadge);
+
+        const body = document.createElement('div');
+        body.className = 'card-body stack';
+        const desc = document.createElement('p');
+        desc.className = 'text-muted';
+        desc.textContent = 'Phase 1 foundation shell active. Storefront catalog views will be wired in Phase 2.';
+
+        const actions = document.createElement('div');
+        actions.className = 'flex';
+        const toastBtn = document.createElement('button');
+        toastBtn.type = 'button';
+        toastBtn.className = 'btn btn-secondary btn-sm';
+        toastBtn.textContent = 'Test Toast Notification';
+        toastBtn.addEventListener('click', () => {
+            showToast('Shared toast component is working.', 'info');
+        });
+        actions.appendChild(toastBtn);
+
+        body.appendChild(desc);
+        body.appendChild(actions);
+
+        card.appendChild(header);
+        card.appendChild(body);
+        section.appendChild(card);
+        app.replaceChildren(section);
 
         try {
-            const response = await fetch(`${API_BASE_URL}/health`);
-            if (response.ok) {
-                statusEl.textContent = `Connected (${response.status})`;
-            } else {
-                statusEl.textContent = `Error (${response.status})`;
-            }
+            const health = await api.get('/health', { auth: false, skipAuthRedirect: true });
+            statusBadge.className = 'badge badge-success';
+            statusBadge.textContent = `API Connected (${typeof health === 'string' ? health : 'OK'})`;
         } catch (err) {
-            statusEl.textContent = `Error: ${err.message}`;
+            statusBadge.className = 'badge badge-danger';
+            statusBadge.textContent = 'API Offline';
+            showApiError(err, 'Unable to reach API health endpoint.');
         }
     </script>
 </body>

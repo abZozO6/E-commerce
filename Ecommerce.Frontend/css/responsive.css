@@ -1,1 +1,153 @@
-/* Responsive media queries and mobile/tablet layout adjustments. */
+/* ==========================================================================
+   responsive.css — Responsive Breakpoints (<= 1024px, <= 768px, <= 480px)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Tablet & Small Desktop (<= 1024px)
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1024px) {
+    .grid-4 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .two-column,
+    .checkout-layout {
+        grid-template-columns: minmax(0, 1fr) 310px;
+        gap: var(--space-5);
+    }
+
+    .admin-layout {
+        grid-template-columns: 220px minmax(0, 1fr);
+        gap: var(--space-5);
+    }
+}
+
+/* --------------------------------------------------------------------------
+   Tablet Portrait & Large Mobile (<= 768px)
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 768px) {
+    .container {
+        padding-inline: var(--space-4);
+    }
+
+    .section {
+        padding-block: var(--space-6);
+    }
+
+    /* Collapse desktop nav into mobile drawer toggle */
+    .navbar-nav,
+    .navbar-actions .user-menu {
+        display: none;
+    }
+
+    .navbar-toggle {
+        display: inline-flex;
+    }
+
+    /* Reduce multi-column grids */
+    .grid-4,
+    .grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* Stack two-column cart/checkout & admin layouts */
+    .two-column,
+    .checkout-layout,
+    .admin-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .admin-sidebar {
+        position: static;
+    }
+
+    .admin-sidebar-nav {
+        flex-direction: row;
+        overflow-x: auto;
+        padding-bottom: var(--space-1);
+    }
+
+    .admin-sidebar-link {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    /* Tables stay horizontally scrollable without shrinking columns */
+    .table-wrapper {
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .table {
+        min-width: 640px;
+    }
+
+    .pagination {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .toast-container {
+        top: var(--space-3);
+        right: var(--space-3);
+        left: var(--space-3);
+        width: auto;
+    }
+}
+
+/* --------------------------------------------------------------------------
+   Mobile Phones (<= 480px)
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 480px) {
+    .container {
+        padding-inline: var(--space-3);
+    }
+
+    .section {
+        padding-block: var(--space-5);
+    }
+
+    .grid-4,
+    .grid-3,
+    .grid-2 {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-4);
+    }
+
+    .card-header,
+    .card-body,
+    .card-footer,
+    .modal-header,
+    .modal-body,
+    .modal-footer {
+        padding-inline: var(--space-4);
+    }
+
+    .flex-between {
+        flex-wrap: wrap;
+    }
+
+    /* Full-width mobile action buttons */
+    .card-footer,
+    .modal-footer,
+    .product-card-actions,
+    .page-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .card-footer .btn,
+    .modal-footer .btn,
+    .product-card-actions .btn,
+    .page-actions .btn,
+    .btn-mobile-block {
+        width: 100%;
+    }
+
+    .footer-inner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
