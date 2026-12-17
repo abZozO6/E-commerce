@@ -7,10 +7,159 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/cart-checkout.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg" id="checkout-root">
+            <div class="flex-between">
+                <div>
+                    <h1 style="margin-bottom: var(--space-1);">Checkout</h1>
+                    <p class="text-secondary" style="margin: 0;">Select your shipping address, optional coupon, and payment method.</p>
+                </div>
+                <a href="/pages/cart.html" class="btn btn-outline btn-sm">Back to Cart</a>
+            </div>
+
+            <div id="checkout-blocking-alert" class="hidden"></div>
+
+            <div id="checkout-layout" class="two-column">
+                <div class="checkout-steps">
+                    <!-- Step 1: Shipping Address -->
+                    <section class="card" aria-labelledby="step-address-heading">
+                        <div class="card-header">
+                            <div class="step-header">
+                                <span class="step-badge">1</span>
+                                <h2 id="step-address-heading" style="margin: 0;">Shipping Address</h2>
+                            </div>
+                            <div class="flex">
+                                <button id="checkout-new-address-toggle" type="button" class="btn btn-outline btn-sm">Add New Address</button>
+                                <a href="/pages/profile.html?tab=addresses" class="btn btn-ghost btn-sm">Manage Addresses</a>
+                            </div>
+                        </div>
+                        <div class="card-body stack">
+                            <div id="checkout-addresses-grid" class="selectable-card-grid"></div>
+
+                            <!-- Inline Collapsible Add Address Form -->
+                            <div id="checkout-inline-address-card" class="card hidden" style="box-shadow: none;">
+                                <div class="card-header">
+                                    <h3 style="margin: 0; font-size: var(--text-base);">New Shipping Address</h3>
+                                    <button id="checkout-inline-address-cancel" type="button" class="btn btn-ghost btn-sm">Cancel</button>
+                                </div>
+                                <div class="card-body">
+                                    <div id="checkout-address-alert" class="alert alert-error hidden" style="margin-bottom: var(--space-3);" role="alert"></div>
+                                    <form id="checkout-inline-address-form" novalidate>
+                                        <div class="inline-address-grid">
+                                            <div class="form-group">
+                                                <label for="chk-addr-label" class="form-label">Label (optional)</label>
+                                                <input id="chk-addr-label" type="text" class="form-control" maxlength="50" placeholder="Home, Office...">
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="chk-addr-phone" class="form-label">Phone number</label>
+                                                <input id="chk-addr-phone" type="tel" class="form-control" maxlength="30" required>
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="chk-addr-city" class="form-label">City</label>
+                                                <input id="chk-addr-city" type="text" class="form-control" maxlength="100" required>
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="chk-addr-street" class="form-label">Street address</label>
+                                                <input id="chk-addr-street" type="text" class="form-control" maxlength="200" required>
+                                            </div>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="chk-addr-building" class="form-label">Building details (optional)</label>
+                                            <input id="chk-addr-building" type="text" class="form-control" maxlength="200">
+                                        </div>
+                                        <button id="checkout-inline-address-save" type="submit" class="btn btn-secondary btn-sm">Save &amp; Select Address</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Step 2: Coupon Code -->
+                    <section class="card" aria-labelledby="step-coupon-heading">
+                        <div class="card-header">
+                            <div class="step-header">
+                                <span class="step-badge">2</span>
+                                <h2 id="step-coupon-heading" style="margin: 0;">Promo / Coupon Code</h2>
+                            </div>
+                        </div>
+                        <div class="card-body stack-sm">
+                            <div class="coupon-input-row">
+                                <label for="checkout-coupon-input" class="sr-only">Coupon code</label>
+                                <input id="checkout-coupon-input" type="text" class="form-control" maxlength="50" placeholder="Enter coupon code (optional)">
+                                <button id="checkout-coupon-apply" type="button" class="btn btn-secondary">Apply</button>
+                                <button id="checkout-coupon-remove" type="button" class="btn btn-ghost hidden">Remove</button>
+                            </div>
+                            <div id="checkout-coupon-feedback" class="text-sm hidden" aria-live="polite"></div>
+                        </div>
+                    </section>
+
+                    <!-- Step 3: Payment Method -->
+                    <section class="card" aria-labelledby="step-payment-heading">
+                        <div class="card-header">
+                            <div class="step-header">
+                                <span class="step-badge">3</span>
+                                <h2 id="step-payment-heading" style="margin: 0;">Payment Method</h2>
+                            </div>
+                        </div>
+                        <div class="card-body stack-sm">
+                            <div class="selectable-card-grid">
+                                <label id="pm-card-label" class="selectable-card is-selected">
+                                    <input type="radio" name="paymentMethod" value="Card" checked>
+                                    <div class="selectable-card-body">
+                                        <span class="selectable-card-title">Card (Online Payment)</span>
+                                        <span>Online payment session will be initiated immediately after placing the order.</span>
+                                    </div>
+                                </label>
+                                <label id="pm-cod-label" class="selectable-card">
+                                    <input type="radio" name="paymentMethod" value="CashOnDelivery">
+                                    <div class="selectable-card-body">
+                                        <span class="selectable-card-title">Cash on Delivery</span>
+                                        <span>Pay in cash upon delivery.</span>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- Right Sticky Order Summary -->
+                <aside class="summary-card" aria-label="Checkout summary">
+                    <h2 style="margin: 0;">Order Summary</h2>
+                    <div id="checkout-mini-items" class="checkout-mini-items"></div>
+                    <div class="summary-rows">
+                        <div class="summary-row">
+                            <span>Subtotal</span>
+                            <strong id="checkout-subtotal">$0.00</strong>
+                        </div>
+                        <div id="checkout-discount-row" class="summary-row summary-discount hidden">
+                            <span id="checkout-discount-label">Discount</span>
+                            <strong id="checkout-discount">-$0.00</strong>
+                        </div>
+                        <div class="summary-row">
+                            <span>Shipping</span>
+                            <strong>$0.00</strong>
+                        </div>
+                    </div>
+                    <div class="summary-total">
+                        <span>Estimated Total</span>
+                        <span id="checkout-total">$0.00</span>
+                    </div>
+                    <div id="checkout-submit-error" class="alert alert-error hidden" role="alert"></div>
+                    <button id="checkout-place-order" type="button" class="btn btn-primary btn-block btn-lg">
+                        Place Order
+                    </button>
+                </aside>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/checkout.js"></script>
 </body>
 </html>

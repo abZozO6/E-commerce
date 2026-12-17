@@ -443,6 +443,7 @@
     gap: var(--space-5);
 }
 
+.btn.filter-drawer-toggle,
 .filter-drawer-toggle {
     display: none;
 }

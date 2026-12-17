@@ -1,0 +1,165 @@
+/* ==========================================================================
+   orders.css — Customer Orders List, Timeline Stepper & Order Details
+   ========================================================================== */
+
+.order-number-code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    padding: 0.2rem 0.5rem;
+    background-color: var(--color-surface-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-primary);
+}
+
+/* Order Timeline Stepper */
+.order-timeline {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-3);
+    padding: var(--space-5);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+}
+
+.timeline-step {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-text-muted);
+}
+
+.timeline-dot {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface-subtle);
+    border: 2px solid var(--color-border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--color-text-muted);
+}
+
+.timeline-step.is-done {
+    color: var(--color-success-text);
+}
+
+.timeline-step.is-done .timeline-dot {
+    background-color: var(--color-success-soft);
+    border-color: var(--color-success);
+    color: var(--color-success-text);
+}
+
+.timeline-step.is-current {
+    color: var(--color-primary);
+}
+
+.timeline-step.is-current .timeline-dot {
+    background-color: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-text-inverse);
+    box-shadow: 0 0 0 4px var(--color-primary-ring);
+}
+
+/* Two-Column Order Details Layout */
+.order-details-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+    gap: var(--space-6);
+    align-items: start;
+}
+
+.order-summary-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+}
+
+.order-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    color: var(--color-text-secondary);
+}
+
+.order-summary-row strong {
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.order-summary-total {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    font-size: var(--text-lg);
+    font-weight: 800;
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.shipping-snapshot-lines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+/* Payment Attempts History */
+.payment-attempts-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.payment-attempt-card {
+    padding: var(--space-4);
+    background-color: var(--color-stage);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+}
+
+.payment-attempt-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+@media (max-width: 860px) {
+    .order-details-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 600px) {
+    .order-timeline {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-2);
+    }
+
+    .timeline-step {
+        flex-direction: row;
+        text-align: left;
+    }
+}

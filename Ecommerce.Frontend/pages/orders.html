@@ -7,10 +7,33 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/orders.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg" id="orders-root">
+            <div class="flex-between">
+                <div>
+                    <h1 style="margin-bottom: var(--space-1);">My Orders</h1>
+                    <p class="text-secondary" style="margin: 0;">Track your order status, payment history, and delivery details.</p>
+                </div>
+                <a href="/pages/products.html" class="btn btn-outline btn-sm">Continue Shopping</a>
+            </div>
+
+            <div id="orders-error" class="hidden"></div>
+
+            <div id="orders-list-container">
+                <div class="skeleton" style="height: 220px; border-radius: 16px;"></div>
+            </div>
+
+            <div id="orders-pagination" class="hidden"></div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/orders.js"></script>
 </body>
 </html>

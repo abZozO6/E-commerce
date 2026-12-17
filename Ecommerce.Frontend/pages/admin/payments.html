@@ -7,10 +7,142 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/admin.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container admin-shell">
+            <aside id="admin-sidebar-root"></aside>
+
+            <div class="admin-content">
+                <div class="flex-between">
+                    <div>
+                        <h1 style="margin-bottom: var(--space-1);">Manage Payments</h1>
+                        <p class="text-secondary" style="margin: 0;">Track online and Cash on Delivery payments, collect COD, process refunds, and inspect audit trails.</p>
+                    </div>
+                    <button id="pay-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                </div>
+
+                <div class="admin-toolbar">
+                    <div id="pay-status-filters" class="admin-toolbar-filters" role="group" aria-label="Filter payments by status"></div>
+                    <span id="pay-total-badge" class="badge badge-neutral">0 payments</span>
+                </div>
+
+                <div id="pay-page-error" class="hidden"></div>
+
+                <section class="admin-table-card">
+                    <div id="pay-table-wrap" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 220px;"></div></div>
+                    </div>
+                </section>
+
+                <div id="pay-pagination" class="hidden"></div>
+            </div>
+        </div>
+
+        <!-- Payment Management & Audit Drawer -->
+        <div id="pay-drawer-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pm-title">
+            <div class="drawer-panel">
+                <div class="modal-header">
+                    <h2 id="pm-title" style="margin: 0;">Payment Details</h2>
+                    <button id="pm-close" type="button" class="modal-close" aria-label="Close drawer">&times;</button>
+                </div>
+
+                <div class="modal-body stack" style="flex: 1 1 auto;">
+                    <div id="pm-alert" class="alert alert-error hidden" role="alert"></div>
+
+                    <div id="pm-summary-card" class="card card-body stack-sm" style="box-shadow: none;">
+                        <div class="flex-between">
+                            <span id="pm-provider-badge" class="badge badge-neutral"></span>
+                            <span id="pm-status-badge" class="badge"></span>
+                        </div>
+                        <div id="pm-summary-rows" class="stack-sm text-sm"></div>
+                    </div>
+
+                    <!-- Collect COD Section -->
+                    <section id="pm-cod-section" class="card card-body stack-sm hidden" style="box-shadow: none;">
+                        <h3 style="margin: 0; font-size: var(--text-base);">Collect Cash on Delivery</h3>
+                        <p class="text-xs text-secondary" style="margin: 0;">Marks this COD payment as Succeeded and updates the Order payment status to Paid.</p>
+                        <form id="pm-cod-form" class="stack-sm" novalidate>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-cod-ref" class="form-label">Courier / Receipt Reference (optional)</label>
+                                <input id="pm-cod-ref" type="text" class="form-control" maxlength="200" placeholder="Receipt # or courier ID">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-cod-reason" class="form-label">Collection Reason</label>
+                                <input id="pm-cod-reason" type="text" class="form-control" maxlength="500" value="Cash collected on delivery." required>
+                                <span id="pm-cod-reason-error" class="form-error"></span>
+                            </div>
+                            <div id="pm-cod-confirm-row" class="flex hidden" style="gap: var(--space-2);">
+                                <button id="pm-cod-confirm-btn" type="submit" class="btn btn-primary btn-sm">Confirm COD Collected</button>
+                                <button id="pm-cod-cancel-btn" type="button" class="btn btn-secondary btn-sm">Cancel</button>
+                            </div>
+                            <button id="pm-cod-start-btn" type="button" class="btn btn-primary btn-sm" style="align-self: flex-start;">Collect COD Payment</button>
+                        </form>
+                    </section>
+
+                    <!-- Online Refund Section -->
+                    <section id="pm-refund-section" class="card card-body stack-sm hidden" style="box-shadow: none;">
+                        <h3 style="margin: 0; font-size: var(--text-base);">Issue Full Online Refund</h3>
+                        <p class="text-xs text-secondary" style="margin: 0;">Calls the payment provider to refund this transaction and transitions both Payment and Order to Refunded.</p>
+                        <form id="pm-refund-form" class="stack-sm" novalidate>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-refund-reason" class="form-label">Refund Reason</label>
+                                <input id="pm-refund-reason" type="text" class="form-control" maxlength="500" placeholder="Reason for issuing refund (required)..." required>
+                                <span id="pm-refund-reason-error" class="form-error"></span>
+                            </div>
+                            <div id="pm-refund-confirm-row" class="flex hidden" style="gap: var(--space-2);">
+                                <button id="pm-refund-confirm-btn" type="submit" class="btn btn-danger btn-sm">Confirm Full Refund</button>
+                                <button id="pm-refund-cancel-btn" type="button" class="btn btn-secondary btn-sm">Cancel</button>
+                            </div>
+                            <button id="pm-refund-start-btn" type="button" class="btn btn-danger btn-sm" style="align-self: flex-start;">Refund Payment</button>
+                        </form>
+                    </section>
+
+                    <!-- Manual Admin Status Update Section -->
+                    <section class="card card-body stack-sm" style="box-shadow: none;">
+                        <h3 style="margin: 0; font-size: var(--text-base);">Manual Admin Status Update</h3>
+                        <div id="pm-manual-hint" class="alert alert-info hidden" role="status"></div>
+                        <form id="pm-status-form" class="stack-sm" novalidate>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-new-status" class="form-label">New Status</label>
+                                <select id="pm-new-status" class="form-select" required></select>
+                                <span id="pm-new-status-error" class="form-error"></span>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-tx-ref" class="form-label">Transaction Reference (optional)</label>
+                                <input id="pm-tx-ref" type="text" class="form-control" maxlength="200" placeholder="Optional gateway/receipt reference">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="pm-status-reason" class="form-label">Audit Reason</label>
+                                <input id="pm-status-reason" type="text" class="form-control" maxlength="500" placeholder="Reason for status change (required)..." required>
+                                <span id="pm-status-reason-error" class="form-error"></span>
+                            </div>
+                            <button id="pm-status-submit" type="submit" class="btn btn-secondary btn-sm" style="align-self: flex-start;">Update Payment Status</button>
+                        </form>
+                    </section>
+
+                    <!-- Payment Audit Logs Section -->
+                    <section class="stack-sm">
+                        <div class="flex-between">
+                            <h3 style="margin: 0; font-size: var(--text-base);">Payment Audit Logs</h3>
+                            <span id="pm-audit-count" class="badge badge-neutral">0 entries</span>
+                        </div>
+                        <div id="pm-audit-list" class="audit-timeline"></div>
+                    </section>
+                </div>
+
+                <div class="modal-footer">
+                    <button id="pm-done" type="button" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/admin/payments.js"></script>
 </body>
 </html>

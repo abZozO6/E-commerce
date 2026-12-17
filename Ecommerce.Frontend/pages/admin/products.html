@@ -7,10 +7,240 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/admin.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container admin-shell">
+            <aside id="admin-sidebar-root"></aside>
+
+            <div class="admin-content">
+                <div class="flex-between">
+                    <div>
+                        <h1 style="margin-bottom: var(--space-1);">Manage Products</h1>
+                        <p class="text-secondary" style="margin: 0;">Create/edit products, manage media &amp; specifications, and audit inventory stock.</p>
+                    </div>
+                    <button id="prod-add-btn" type="button" class="btn btn-primary btn-sm">Add Product</button>
+                </div>
+
+                <div id="prod-page-error" class="hidden"></div>
+
+                <section class="admin-table-card">
+                    <div id="prod-table-wrap" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 220px;"></div></div>
+                    </div>
+                </section>
+
+                <div id="prod-pagination" class="hidden"></div>
+            </div>
+        </div>
+
+        <!-- Modal 1: Create / Edit Product -->
+        <div id="product-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="product-modal-title">
+            <div class="modal admin-modal">
+                <div class="modal-header">
+                    <h2 id="product-modal-title" style="margin: 0;">Add Product</h2>
+                    <button id="product-modal-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+                <form id="product-modal-form" novalidate>
+                    <div class="modal-body stack">
+                        <div id="product-modal-alert" class="alert alert-error hidden" role="alert"></div>
+                        <div id="product-conflict-banner" class="alert alert-warning inline-error-box hidden" role="alert">
+                            <span id="product-conflict-text">This product was modified by another session.</span>
+                            <button id="product-conflict-reload" type="button" class="btn btn-outline btn-sm">Reload Latest Data</button>
+                        </div>
+
+                        <div class="grid-2">
+                            <div class="form-group">
+                                <label for="pf-name" class="form-label">Product Name</label>
+                                <input id="pf-name" type="text" class="form-control" maxlength="200" required>
+                                <span id="pf-name-error" class="form-error"></span>
+                            </div>
+                            <div class="form-group">
+                                <label for="pf-slug" class="form-label">Slug Preview</label>
+                                <input id="pf-slug" type="text" class="form-control" readonly>
+                            </div>
+                            <div class="form-group">
+                                <label for="pf-category" class="form-label">Category</label>
+                                <select id="pf-category" class="form-select" required></select>
+                                <span id="pf-category-error" class="form-error"></span>
+                            </div>
+                            <div class="form-group">
+                                <label for="pf-brand" class="form-label">Brand (optional)</label>
+                                <select id="pf-brand" class="form-select"></select>
+                            </div>
+                            <div class="form-group">
+                                <label for="pf-price" class="form-label">Price ($)</label>
+                                <input id="pf-price" type="number" step="0.01" min="0" class="form-control" required>
+                                <span id="pf-price-error" class="form-error"></span>
+                            </div>
+                            <div class="form-group">
+                                <label for="pf-warranty" class="form-label">Warranty (months, optional)</label>
+                                <input id="pf-warranty" type="number" step="1" min="0" class="form-control" placeholder="None">
+                                <span id="pf-warranty-error" class="form-error"></span>
+                            </div>
+                            <div id="pf-stock-group" class="form-group">
+                                <label for="pf-stock" class="form-label">Opening Stock Quantity</label>
+                                <input id="pf-stock" type="number" step="1" min="0" value="0" class="form-control" required>
+                                <span id="pf-stock-error" class="form-error"></span>
+                            </div>
+                        </div>
+
+                        <div id="pf-active-group" class="form-group hidden">
+                            <label class="filter-check-row" style="justify-content: flex-start;">
+                                <input id="pf-active" type="checkbox" class="custom-checkbox" checked>
+                                <span>Active (visible in public storefront)</span>
+                            </label>
+                        </div>
+
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="pf-description" class="form-label">Description (optional)</label>
+                            <textarea id="pf-description" class="form-textarea" rows="3"></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button id="product-modal-cancel" type="button" class="btn btn-secondary">Cancel</button>
+                        <button id="product-modal-save" type="submit" class="btn btn-primary">Save Product</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Modal 2: Media & Specifications -->
+        <div id="media-specs-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ms-modal-title">
+            <div class="modal admin-modal">
+                <div class="modal-header">
+                    <h2 id="ms-modal-title" style="margin: 0;">Media &amp; Specifications</h2>
+                    <button id="ms-modal-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+                <div class="modal-body stack">
+                    <div class="pill-toggle-group" style="max-width: 320px;" role="tablist">
+                        <button id="ms-tab-images" type="button" class="pill-toggle-btn active" role="tab" aria-selected="true">Images</button>
+                        <button id="ms-tab-specs" type="button" class="pill-toggle-btn" role="tab" aria-selected="false">Specifications</button>
+                    </div>
+
+                    <!-- Images Panel -->
+                    <div id="ms-panel-images" class="stack">
+                        <form id="ms-image-form" class="card card-body stack-sm" style="box-shadow: none;" novalidate>
+                            <div id="ms-image-alert" class="alert alert-error hidden" role="alert"></div>
+                            <div class="grid-2">
+                                <div class="form-group">
+                                    <label for="img-url" class="form-label">Image URL (http/https)</label>
+                                    <input id="img-url" type="url" class="form-control" maxlength="1000" placeholder="https://example.com/product.jpg" required>
+                                    <span id="img-url-error" class="form-error"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="img-alt" class="form-label">Alt Text (optional)</label>
+                                    <input id="img-alt" type="text" class="form-control" maxlength="200">
+                                </div>
+                                <div class="form-group">
+                                    <label for="img-order" class="form-label">Display Order</label>
+                                    <input id="img-order" type="number" step="1" min="0" value="0" class="form-control">
+                                </div>
+                                <div class="form-group" style="justify-content: flex-end;">
+                                    <label class="filter-check-row" style="justify-content: flex-start;">
+                                        <input id="img-primary" type="checkbox" class="custom-checkbox">
+                                        <span>Primary image</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <button id="ms-image-submit" type="submit" class="btn btn-primary btn-sm" style="align-self: flex-start;">Add Image</button>
+                        </form>
+                        <div id="ms-images-list" class="table-wrapper"></div>
+                    </div>
+
+                    <!-- Specifications Panel -->
+                    <div id="ms-panel-specs" class="stack hidden">
+                        <form id="ms-spec-form" class="card card-body stack-sm" style="box-shadow: none;" novalidate>
+                            <div id="ms-spec-alert" class="alert alert-error hidden" role="alert"></div>
+                            <div class="grid-3">
+                                <div class="form-group">
+                                    <label for="spec-name" class="form-label">Specification Name</label>
+                                    <input id="spec-name" type="text" class="form-control" maxlength="100" placeholder="Processor" required>
+                                    <span id="spec-name-error" class="form-error"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="spec-value" class="form-label">Value</label>
+                                    <input id="spec-value" type="text" class="form-control" maxlength="500" placeholder="M3 Pro" required>
+                                    <span id="spec-value-error" class="form-error"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="spec-order" class="form-label">Display Order</label>
+                                    <input id="spec-order" type="number" step="1" min="0" value="0" class="form-control">
+                                </div>
+                            </div>
+                            <div class="flex">
+                                <button id="ms-spec-submit" type="submit" class="btn btn-primary btn-sm">Add Specification</button>
+                                <button id="ms-spec-cancel-edit" type="button" class="btn btn-secondary btn-sm hidden">Cancel Edit</button>
+                            </div>
+                        </form>
+                        <div id="ms-specs-list" class="table-wrapper"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="ms-modal-done" type="button" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal 3: Stock Adjustment & Inventory Ledger -->
+        <div id="stock-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stock-modal-title">
+            <div class="modal admin-modal">
+                <div class="modal-header">
+                    <h2 id="stock-modal-title" style="margin: 0;">Stock &amp; Inventory Ledger</h2>
+                    <button id="stock-modal-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+                <div class="modal-body stack">
+                    <div class="flex-between">
+                        <span id="stock-product-label" class="text-sm"></span>
+                        <span id="stock-current-badge" class="badge badge-info">Stock: 0</span>
+                    </div>
+
+                    <div id="stock-conflict-banner" class="alert alert-warning inline-error-box hidden" role="alert">
+                        <span id="stock-conflict-text">Stock was modified concurrently.</span>
+                        <button id="stock-conflict-reload" type="button" class="btn btn-outline btn-sm">Reload Latest Stock</button>
+                    </div>
+
+                    <form id="stock-adjust-form" class="card card-body stack-sm" style="box-shadow: none;" novalidate>
+                        <div id="stock-form-alert" class="alert alert-error hidden" role="alert"></div>
+                        <div class="grid-2">
+                            <div class="form-group">
+                                <label for="stk-type" class="form-label">Transaction Type</label>
+                                <select id="stk-type" class="form-select">
+                                    <option value="Restock">Restock (increase)</option>
+                                    <option value="Adjustment">Adjustment (+ or -)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="stk-qty" class="form-label">Quantity Change</label>
+                                <input id="stk-qty" type="number" step="1" class="form-control" placeholder="e.g. 10 or -2" required>
+                                <span id="stk-qty-error" class="form-error"></span>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="stk-notes" class="form-label">Notes (optional)</label>
+                            <input id="stk-notes" type="text" class="form-control" maxlength="500" placeholder="Supplier delivery or cycle count adjustment...">
+                        </div>
+                        <button id="stk-submit" type="submit" class="btn btn-primary btn-sm" style="align-self: flex-start;">Apply Stock Change</button>
+                    </form>
+
+                    <div class="stack-sm">
+                        <h3 style="margin: 0;">Inventory Transactions</h3>
+                        <div id="ledger-table-wrap" class="table-wrapper"></div>
+                        <div id="ledger-pagination" class="hidden"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="stock-modal-done" type="button" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/admin/products.js"></script>
 </body>
 </html>

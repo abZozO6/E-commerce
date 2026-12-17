@@ -7,10 +7,24 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/orders.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg" id="order-details-root">
+            <div class="skeleton" style="height: 36px; width: 280px;"></div>
+            <div class="skeleton" style="height: 92px; border-radius: 16px;"></div>
+            <div class="order-details-grid">
+                <div class="skeleton" style="height: 280px; border-radius: 16px;"></div>
+                <div class="skeleton" style="height: 280px; border-radius: 16px;"></div>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/order-details.js"></script>
 </body>
 </html>

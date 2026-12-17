@@ -3,14 +3,134 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage Categories & Brands - Admin - Ecommerce Store</title>
+    <title>Manage Categories &amp; Brands - Admin - Ecommerce Store</title>
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/admin.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container admin-shell">
+            <aside id="admin-sidebar-root"></aside>
+
+            <div class="admin-content">
+                <div class="flex-between">
+                    <div>
+                        <h1 style="margin-bottom: var(--space-1);">Categories &amp; Brands</h1>
+                        <p class="text-secondary" style="margin: 0;">Manage product categories, hierarchy, and brand directory.</p>
+                    </div>
+                </div>
+
+                <!-- Tab Switcher -->
+                <div class="admin-toolbar">
+                    <div class="pill-toggle-group" style="max-width: 320px; width: 100%;" role="tablist" aria-label="Catalog taxonomy">
+                        <button id="cb-tab-categories" type="button" class="pill-toggle-btn active" role="tab" aria-selected="true" data-tab="categories">Categories</button>
+                        <button id="cb-tab-brands" type="button" class="pill-toggle-btn" role="tab" aria-selected="false" data-tab="brands">Brands</button>
+                    </div>
+                    <button id="cb-add-btn" type="button" class="btn btn-primary btn-sm">Add Category</button>
+                </div>
+
+                <!-- Categories Panel -->
+                <section id="cb-panel-categories" class="admin-table-card" role="tabpanel" aria-labelledby="cb-tab-categories">
+                    <div id="cb-categories-table" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 180px;"></div></div>
+                    </div>
+                </section>
+
+                <!-- Brands Panel -->
+                <section id="cb-panel-brands" class="admin-table-card hidden" role="tabpanel" aria-labelledby="cb-tab-brands">
+                    <div id="cb-brands-table" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 180px;"></div></div>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <!-- Category Create / Edit Modal -->
+        <div id="category-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="category-modal-title">
+            <div class="modal admin-modal">
+                <div class="modal-header">
+                    <h2 id="category-modal-title" style="margin: 0;">Add Category</h2>
+                    <button id="category-modal-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+                <form id="category-modal-form" novalidate>
+                    <div class="modal-body stack">
+                        <div id="category-modal-alert" class="alert alert-error hidden" role="alert"></div>
+                        <div class="form-group">
+                            <label for="cat-name" class="form-label">Name</label>
+                            <input id="cat-name" type="text" class="form-control" maxlength="100" required>
+                            <span id="cat-name-error" class="form-error"></span>
+                        </div>
+                        <div class="form-group">
+                            <label for="cat-slug" class="form-label">Slug preview</label>
+                            <input id="cat-slug" type="text" class="form-control" readonly>
+                            <span class="form-hint">Generated automatically from the category name on save.</span>
+                        </div>
+                        <div class="form-group">
+                            <label for="cat-parent" class="form-label">Parent Category (optional)</label>
+                            <select id="cat-parent" class="form-select"></select>
+                        </div>
+                        <div id="cat-active-group" class="form-group hidden">
+                            <label class="filter-check-row" style="justify-content: flex-start;">
+                                <input id="cat-active" type="checkbox" class="custom-checkbox" checked>
+                                <span>Active (visible in public storefront)</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button id="category-modal-cancel" type="button" class="btn btn-secondary">Cancel</button>
+                        <button id="category-modal-save" type="submit" class="btn btn-primary">Save Category</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Brand Create / Edit Modal -->
+        <div id="brand-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="brand-modal-title">
+            <div class="modal admin-modal">
+                <div class="modal-header">
+                    <h2 id="brand-modal-title" style="margin: 0;">Add Brand</h2>
+                    <button id="brand-modal-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+                <form id="brand-modal-form" novalidate>
+                    <div class="modal-body stack">
+                        <div id="brand-modal-alert" class="alert alert-error hidden" role="alert"></div>
+                        <div class="form-group">
+                            <label for="brand-name" class="form-label">Name</label>
+                            <input id="brand-name" type="text" class="form-control" maxlength="100" required>
+                            <span id="brand-name-error" class="form-error"></span>
+                        </div>
+                        <div class="form-group">
+                            <label for="brand-slug" class="form-label">Slug preview</label>
+                            <input id="brand-slug" type="text" class="form-control" readonly>
+                        </div>
+                        <div class="form-group">
+                            <label for="brand-logo" class="form-label">Logo URL (optional)</label>
+                            <input id="brand-logo" type="url" class="form-control" maxlength="1000" placeholder="https://example.com/logo.png">
+                            <span class="form-hint">Must be an absolute http:// or https:// URL.</span>
+                            <span id="brand-logo-error" class="form-error"></span>
+                        </div>
+                        <div id="brand-active-group" class="form-group hidden">
+                            <label class="filter-check-row" style="justify-content: flex-start;">
+                                <input id="brand-active" type="checkbox" class="custom-checkbox" checked>
+                                <span>Active (visible in public storefront)</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button id="brand-modal-cancel" type="button" class="btn btn-secondary">Cancel</button>
+                        <button id="brand-modal-save" type="submit" class="btn btn-primary">Save Brand</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/admin/categories-brands.js"></script>
 </body>
 </html>

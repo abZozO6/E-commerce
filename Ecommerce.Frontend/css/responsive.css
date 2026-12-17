@@ -67,6 +67,7 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
+    .btn.filter-drawer-toggle,
     .filter-drawer-toggle {
         display: inline-flex;
         width: 100%;

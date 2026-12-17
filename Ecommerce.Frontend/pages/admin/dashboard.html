@@ -7,10 +7,92 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/admin.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container admin-shell">
+            <aside id="admin-sidebar-root"></aside>
+
+            <div class="admin-content">
+                <div class="flex-between">
+                    <div>
+                        <h1 style="margin-bottom: var(--space-1);">Admin Dashboard</h1>
+                        <p class="text-secondary" style="margin: 0;">Storefront health, recent orders, payment activity, and management shortcuts.</p>
+                    </div>
+                    <button id="dashboard-refresh-btn" type="button" class="btn btn-outline btn-sm">Refresh</button>
+                </div>
+
+                <div id="dashboard-error" class="hidden"></div>
+
+                <!-- 4 KPI Summary Cards -->
+                <section id="dashboard-kpis" class="kpi-grid" aria-label="Key metrics">
+                    <div class="kpi-card"><div class="skeleton skeleton-text"></div><div class="skeleton" style="height: 32px; width: 60%;"></div></div>
+                    <div class="kpi-card"><div class="skeleton skeleton-text"></div><div class="skeleton" style="height: 32px; width: 60%;"></div></div>
+                    <div class="kpi-card"><div class="skeleton skeleton-text"></div><div class="skeleton" style="height: 32px; width: 60%;"></div></div>
+                    <div class="kpi-card"><div class="skeleton skeleton-text"></div><div class="skeleton" style="height: 32px; width: 60%;"></div></div>
+                </section>
+
+                <!-- Quick Actions Grid -->
+                <section class="stack-sm" aria-label="Management shortcuts">
+                    <h2 style="margin: 0;">Quick Actions</h2>
+                    <div class="quick-actions-grid">
+                        <a href="/pages/admin/products.html" class="quick-action-card">
+                            <strong>Manage Products</strong>
+                            <span>Catalog items, stock adjustments, images &amp; specs</span>
+                        </a>
+                        <a href="/pages/admin/categories-brands.html" class="quick-action-card">
+                            <strong>Categories &amp; Brands</strong>
+                            <span>Organize hierarchy and active storefront filters</span>
+                        </a>
+                        <a href="/pages/admin/coupons.html" class="quick-action-card">
+                            <strong>Manage Coupons</strong>
+                            <span>Percentage/fixed promos, caps &amp; usage limits</span>
+                        </a>
+                        <a href="/pages/admin/orders.html" class="quick-action-card">
+                            <strong>Manage Orders</strong>
+                            <span>Fulfillment transitions, cancellations &amp; audit logs</span>
+                        </a>
+                        <a href="/pages/admin/payments.html" class="quick-action-card">
+                            <strong>Manage Payments</strong>
+                            <span>COD collection, refunds, status &amp; audit trails</span>
+                        </a>
+                        <a href="/pages/admin/users.html" class="quick-action-card">
+                            <strong>Manage Users</strong>
+                            <span>Customer/Admin roles and account activation</span>
+                        </a>
+                    </div>
+                </section>
+
+                <!-- Recent Orders -->
+                <section class="admin-table-card" aria-label="Recent orders">
+                    <div class="card-header">
+                        <h2 style="margin: 0;">Recent Orders</h2>
+                        <a href="/pages/admin/orders.html" class="btn btn-ghost btn-sm">View All Orders &rarr;</a>
+                    </div>
+                    <div id="dashboard-recent-orders" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 140px;"></div></div>
+                    </div>
+                </section>
+
+                <!-- Recent Payments -->
+                <section class="admin-table-card" aria-label="Recent payments">
+                    <div class="card-header">
+                        <h2 style="margin: 0;">Recent Payments</h2>
+                        <a href="/pages/admin/payments.html" class="btn btn-ghost btn-sm">View All Payments &rarr;</a>
+                    </div>
+                    <div id="dashboard-recent-payments" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 140px;"></div></div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/admin/dashboard.js"></script>
 </body>
 </html>

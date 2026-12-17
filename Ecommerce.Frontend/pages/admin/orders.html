@@ -7,10 +7,151 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/admin.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container admin-shell">
+            <aside id="admin-sidebar-root"></aside>
+
+            <div class="admin-content">
+                <div class="flex-between">
+                    <div>
+                        <h1 style="margin-bottom: var(--space-1);">Manage Orders</h1>
+                        <p class="text-secondary" style="margin: 0;">Review orders, advance fulfillment statuses, inspect audit trails, and track stock movements.</p>
+                    </div>
+                    <button id="orders-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                </div>
+
+                <div class="admin-toolbar">
+                    <div id="orders-status-filters" class="admin-toolbar-filters" role="group" aria-label="Filter orders by status"></div>
+                    <span id="orders-total-badge" class="badge badge-neutral">0 orders</span>
+                </div>
+
+                <div id="orders-page-error" class="hidden"></div>
+
+                <section class="admin-table-card">
+                    <div id="orders-table-wrap" class="table-wrapper">
+                        <div class="card-body"><div class="skeleton" style="height: 220px;"></div></div>
+                    </div>
+                </section>
+
+                <div id="orders-pagination" class="hidden"></div>
+            </div>
+        </div>
+
+        <!-- Order Management Modal -->
+        <div id="order-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="om-title">
+            <div class="modal admin-modal" style="width: min(860px, 100%);">
+                <div class="modal-header">
+                    <h2 id="om-title" style="margin: 0;">Manage Order</h2>
+                    <button id="om-close" type="button" class="modal-close" aria-label="Close modal">&times;</button>
+                </div>
+
+                <div class="modal-body stack">
+                    <div id="om-alert" class="alert alert-error hidden" role="alert"></div>
+
+                    <div id="om-overview-loading" class="skeleton hidden" style="height: 180px;"></div>
+
+                    <div id="om-overview-content" class="stack hidden">
+                        <div class="flex-between" style="flex-wrap: wrap; gap: var(--space-2);">
+                            <div class="flex" style="flex-wrap: wrap; gap: var(--space-2);">
+                                <span id="om-status-badge" class="badge"></span>
+                                <span id="om-payment-status-badge" class="badge"></span>
+                                <span id="om-payment-method-badge" class="badge badge-neutral"></span>
+                            </div>
+                            <span id="om-created-at" class="text-xs text-muted"></span>
+                        </div>
+
+                        <div class="grid-2">
+                            <div class="card card-body stack-sm" style="box-shadow: none;">
+                                <h3 style="margin: 0; font-size: var(--text-base);">Shipping Snapshot</h3>
+                                <div id="om-shipping-summary" class="stack-sm text-sm"></div>
+                            </div>
+                            <div class="card card-body stack-sm" style="box-shadow: none;">
+                                <h3 style="margin: 0; font-size: var(--text-base);">Financial Summary</h3>
+                                <div id="om-financial-summary" class="stack-sm text-sm"></div>
+                            </div>
+                        </div>
+
+                        <div class="stack-sm">
+                            <h3 style="margin: 0; font-size: var(--text-base);">Order Items</h3>
+                            <div id="om-items-wrap" class="table-wrapper"></div>
+                        </div>
+
+                        <!-- Status Update & Quick Cancel Controls -->
+                        <div class="card card-body stack" style="box-shadow: none;">
+                            <h3 style="margin: 0; font-size: var(--text-base);">Order Fulfillment Controls</h3>
+
+                            <form id="om-status-form" class="stack-sm" novalidate>
+                                <div id="om-transition-hint" class="alert hidden" role="status"></div>
+                                <div class="grid-2">
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="om-new-status" class="form-label">Next Order Status</label>
+                                        <select id="om-new-status" class="form-select" required></select>
+                                        <span id="om-new-status-error" class="form-error"></span>
+                                    </div>
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="om-reason" class="form-label">Audit Reason</label>
+                                        <input id="om-reason" type="text" class="form-control" maxlength="500" placeholder="Reason for status update (required)..." required>
+                                        <span id="om-reason-error" class="form-error"></span>
+                                    </div>
+                                </div>
+                                <div class="flex" style="flex-wrap: wrap; gap: var(--space-2);">
+                                    <button id="om-update-submit" type="submit" class="btn btn-primary btn-sm">Update Status</button>
+                                </div>
+                            </form>
+
+                            <div id="om-cancel-section" class="stack-sm hidden" style="padding-top: var(--space-3); border-top: 1px solid var(--color-border);">
+                                <div class="flex-between" style="flex-wrap: wrap; gap: var(--space-2);">
+                                    <div>
+                                        <strong class="text-sm">Admin Cancellation</strong>
+                                        <p class="text-xs text-secondary" style="margin: 0;">Cancels this order, restores stock, and cancels pending payments.</p>
+                                    </div>
+                                    <button id="om-cancel-toggle" type="button" class="btn btn-danger btn-sm">Cancel Order</button>
+                                </div>
+                                <div id="om-cancel-confirm-box" class="stack-sm hidden">
+                                    <div class="form-group" style="margin-bottom: 0;">
+                                        <label for="om-cancel-reason" class="form-label">Cancellation Reason (optional)</label>
+                                        <input id="om-cancel-reason" type="text" class="form-control" maxlength="500" placeholder="Leave blank for default admin cancellation reason...">
+                                    </div>
+                                    <div class="flex" style="gap: var(--space-2);">
+                                        <button id="om-cancel-confirm-btn" type="button" class="btn btn-danger btn-sm">Confirm Cancellation</button>
+                                        <button id="om-cancel-abort-btn" type="button" class="btn btn-secondary btn-sm">Keep Order</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Audit Logs & Inventory Movements Tabs -->
+                        <div class="stack-sm">
+                            <div class="pill-toggle-group" style="max-width: 380px;" role="tablist">
+                                <button id="om-tab-audit" type="button" class="pill-toggle-btn active" role="tab" aria-selected="true">Audit Logs</button>
+                                <button id="om-tab-inventory" type="button" class="pill-toggle-btn" role="tab" aria-selected="false">Inventory Movements</button>
+                            </div>
+
+                            <div id="om-panel-audit">
+                                <div id="om-audit-list" class="audit-timeline"></div>
+                            </div>
+
+                            <div id="om-panel-inventory" class="hidden">
+                                <div id="om-inventory-wrap" class="table-wrapper"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button id="om-done" type="button" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/admin/orders.js"></script>
 </body>
 </html>

@@ -7,10 +7,158 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/profile.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg" id="profile-root">
+            <div class="profile-header">
+                <div>
+                    <h1 style="margin-bottom: var(--space-1);">Account Settings</h1>
+                    <p class="text-secondary" style="margin: 0;">Manage your profile, password, saved shipping addresses, and product reviews.</p>
+                </div>
+                <div id="profile-account-badges" class="profile-meta-badges"></div>
+            </div>
+
+            <!-- Horizontal Pill Tabs -->
+            <div class="profile-tabs" role="tablist" aria-label="Account sections">
+                <button id="tab-btn-profile" type="button" class="profile-tab active" role="tab" aria-selected="true" data-tab="profile">Profile</button>
+                <button id="tab-btn-security" type="button" class="profile-tab" role="tab" aria-selected="false" data-tab="security">Security</button>
+                <button id="tab-btn-addresses" type="button" class="profile-tab" role="tab" aria-selected="false" data-tab="addresses">Addresses</button>
+                <button id="tab-btn-reviews" type="button" class="profile-tab" role="tab" aria-selected="false" data-tab="reviews">My Reviews</button>
+            </div>
+
+            <!-- Tab 1: Profile -->
+            <section id="panel-profile" class="card profile-form-card" role="tabpanel" aria-labelledby="tab-btn-profile">
+                <div class="card-header">
+                    <h2 style="margin: 0;">Profile Information</h2>
+                </div>
+                <div class="card-body">
+                    <div id="profile-alert" class="alert alert-error hidden" style="margin-bottom: var(--space-4);" role="alert"></div>
+                    <form id="profile-form" novalidate>
+                        <div class="form-group">
+                            <label for="profile-fullName" class="form-label">Full name</label>
+                            <input id="profile-fullName" name="fullName" type="text" class="form-control" maxlength="150" required>
+                            <span id="profile-fullName-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                        <div class="form-group">
+                            <label for="profile-email" class="form-label">Email address</label>
+                            <input id="profile-email" name="email" type="email" class="form-control" maxlength="256" required>
+                            <span id="profile-email-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                        <button id="profile-submit" type="submit" class="btn btn-primary">Save Profile</button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- Tab 2: Security / Password -->
+            <section id="panel-security" class="card profile-form-card hidden" role="tabpanel" aria-labelledby="tab-btn-security">
+                <div class="card-header">
+                    <h2 style="margin: 0;">Change Password</h2>
+                </div>
+                <div class="card-body">
+                    <div id="password-alert" class="alert alert-error hidden" style="margin-bottom: var(--space-4);" role="alert"></div>
+                    <form id="password-form" novalidate>
+                        <div class="form-group">
+                            <label for="password-current" class="form-label">Current password</label>
+                            <div class="password-field">
+                                <input id="password-current" name="currentPassword" type="password" class="form-control" autocomplete="current-password" required>
+                                <button id="toggle-current-password" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                            </div>
+                            <span id="password-current-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                        <div class="form-group">
+                            <label for="password-new" class="form-label">New password</label>
+                            <div class="password-field">
+                                <input id="password-new" name="newPassword" type="password" class="form-control" autocomplete="new-password" required>
+                                <button id="toggle-new-password" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                            </div>
+                            <span class="form-hint">Minimum 8 characters, maximum 72 UTF-8 bytes, different from current password.</span>
+                            <span id="password-new-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                        <div class="form-group">
+                            <label for="password-confirm" class="form-label">Confirm new password</label>
+                            <div class="password-field">
+                                <input id="password-confirm" name="confirmNewPassword" type="password" class="form-control" autocomplete="new-password" required>
+                                <button id="toggle-confirm-password" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                            </div>
+                            <span id="password-confirm-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                        <button id="password-submit" type="submit" class="btn btn-primary">Update Password</button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- Tab 3: Saved Addresses -->
+            <section id="panel-addresses" class="stack hidden" role="tabpanel" aria-labelledby="tab-btn-addresses">
+                <div class="flex-between">
+                    <h2 style="margin: 0;">Saved Shipping Addresses</h2>
+                    <button id="address-add-btn" type="button" class="btn btn-primary btn-sm">Add Address</button>
+                </div>
+
+                <!-- Inline Address Form Card (Add / Edit) -->
+                <div id="address-form-card" class="card hidden">
+                    <div class="card-header">
+                        <h3 id="address-form-title" style="margin: 0;">Add Shipping Address</h3>
+                        <button id="address-form-cancel" type="button" class="btn btn-ghost btn-sm">Cancel</button>
+                    </div>
+                    <div class="card-body">
+                        <div id="address-alert" class="alert alert-error hidden" style="margin-bottom: var(--space-4);" role="alert"></div>
+                        <form id="address-form" novalidate>
+                            <div class="address-form-grid">
+                                <div class="form-group">
+                                    <label for="address-label" class="form-label">Label (optional)</label>
+                                    <input id="address-label" name="label" type="text" class="form-control" maxlength="50" placeholder="Home, Office...">
+                                    <span id="address-label-error" class="form-error" aria-live="polite"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="address-phone" class="form-label">Phone number</label>
+                                    <input id="address-phone" name="phone" type="tel" class="form-control" maxlength="30" required>
+                                    <span id="address-phone-error" class="form-error" aria-live="polite"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="address-city" class="form-label">City</label>
+                                    <input id="address-city" name="city" type="text" class="form-control" maxlength="100" required>
+                                    <span id="address-city-error" class="form-error" aria-live="polite"></span>
+                                </div>
+                                <div class="form-group">
+                                    <label for="address-street" class="form-label">Street address</label>
+                                    <input id="address-street" name="street" type="text" class="form-control" maxlength="200" required>
+                                    <span id="address-street-error" class="form-error" aria-live="polite"></span>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="address-building" class="form-label">Building / apartment details (optional)</label>
+                                <input id="address-building" name="buildingDetails" type="text" class="form-control" maxlength="200" placeholder="Floor, apartment, landmark...">
+                                <span id="address-building-error" class="form-error" aria-live="polite"></span>
+                            </div>
+                            <div id="address-default-row" class="form-group">
+                                <label class="filter-check-row" style="justify-content: flex-start;">
+                                    <input id="address-isDefault" name="isDefault" type="checkbox" class="custom-checkbox">
+                                    <span>Set as default shipping address</span>
+                                </label>
+                            </div>
+                            <button id="address-submit" type="submit" class="btn btn-primary">Save Address</button>
+                        </form>
+                    </div>
+                </div>
+
+                <div id="addresses-list" class="address-grid"></div>
+            </section>
+
+            <!-- Tab 4: My Reviews -->
+            <section id="panel-reviews" class="stack hidden" role="tabpanel" aria-labelledby="tab-btn-reviews">
+                <h2 style="margin: 0;">My Product Reviews</h2>
+                <div id="my-reviews-list" class="my-reviews-list"></div>
+                <div id="my-reviews-pagination" class="hidden"></div>
+            </section>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/profile.js"></script>
 </body>
 </html>

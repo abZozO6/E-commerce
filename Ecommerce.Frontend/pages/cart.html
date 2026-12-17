@@ -7,10 +7,60 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/cart-checkout.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg" id="cart-root">
+            <div class="flex-between">
+                <div>
+                    <h1 style="margin-bottom: var(--space-1);">Shopping Cart</h1>
+                    <p class="text-secondary" style="margin: 0;">Review your items before proceeding to checkout.</p>
+                </div>
+                <button id="cart-clear-btn" type="button" class="btn btn-outline btn-sm hidden">Clear Cart</button>
+            </div>
+
+            <div id="cart-unavailable-alert" class="alert alert-warning hidden" role="alert"></div>
+
+            <div id="cart-content" class="two-column">
+                <div id="cart-items-container" class="cart-list">
+                    <div class="skeleton" style="height: 110px; border-radius: 16px;"></div>
+                    <div class="skeleton" style="height: 110px; border-radius: 16px;"></div>
+                </div>
+
+                <aside id="cart-summary-card" class="summary-card hidden" aria-label="Order summary">
+                    <h2 style="margin: 0;">Order Summary</h2>
+                    <div class="summary-rows">
+                        <div class="summary-row">
+                            <span>Items</span>
+                            <strong id="cart-summary-count">0</strong>
+                        </div>
+                        <div class="summary-row">
+                            <span>Subtotal</span>
+                            <strong id="cart-summary-subtotal">$0.00</strong>
+                        </div>
+                        <div class="summary-row">
+                            <span>Shipping</span>
+                            <strong>Calculated at checkout</strong>
+                        </div>
+                    </div>
+                    <div class="summary-total">
+                        <span>Estimated Total</span>
+                        <span id="cart-summary-total">$0.00</span>
+                    </div>
+                    <a id="cart-checkout-btn" href="/pages/checkout.html" class="btn btn-primary btn-block btn-lg">
+                        Proceed to Checkout
+                    </a>
+                    <a href="/pages/products.html" class="btn btn-ghost btn-block">Continue Shopping</a>
+                </aside>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/cart.js"></script>
 </body>
 </html>
