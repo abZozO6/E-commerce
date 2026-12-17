@@ -1,14 +1,23 @@
 /* ==========================================================================
-   responsive.css — Responsive Breakpoints (<= 1024px, <= 768px, <= 480px)
+   responsive.css — Storefront & Dashboard Responsive Breakpoints
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   Tablet & Small Desktop (<= 1024px)
+   Medium Desktop & Tablet Landscape (<= 1100px)
    -------------------------------------------------------------------------- */
 
-@media (max-width: 1024px) {
+@media (max-width: 1100px) {
+    .product-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .grid-4 {
         grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .navbar-search {
+        flex: 1 1 240px;
+        max-width: 300px;
     }
 
     .two-column,
@@ -18,16 +27,16 @@
     }
 
     .admin-layout {
-        grid-template-columns: 220px minmax(0, 1fr);
+        grid-template-columns: 224px minmax(0, 1fr);
         gap: var(--space-5);
     }
 }
 
 /* --------------------------------------------------------------------------
-   Tablet Portrait & Large Mobile (<= 768px)
+   Tablet Portrait & Collapsible Filter Drawer (<= 860px)
    -------------------------------------------------------------------------- */
 
-@media (max-width: 768px) {
+@media (max-width: 860px) {
     .container {
         padding-inline: var(--space-4);
     }
@@ -36,9 +45,13 @@
         padding-block: var(--space-6);
     }
 
-    /* Collapse desktop nav into mobile drawer toggle */
+    /* Collapse desktop nav links & user pill into mobile drawer toggle */
     .navbar-nav,
     .navbar-actions .user-menu {
+        display: none;
+    }
+
+    .navbar-search {
         display: none;
     }
 
@@ -46,17 +59,27 @@
         display: inline-flex;
     }
 
-    /* Reduce multi-column grids */
-    .grid-4,
-    .grid-3 {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    /* Stack two-column cart/checkout & admin layouts */
+    /* Stack catalog 2-column layout with collapsible filter sidebar */
+    .catalog-layout,
     .two-column,
     .checkout-layout,
     .admin-layout {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .filter-drawer-toggle {
+        display: inline-flex;
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .filter-sidebar.is-collapsed {
+        display: none;
+    }
+
+    .grid-4,
+    .grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .admin-sidebar {
@@ -74,7 +97,6 @@
         flex-shrink: 0;
     }
 
-    /* Tables stay horizontally scrollable without shrinking columns */
     .table-wrapper {
         -webkit-overflow-scrolling: touch;
     }
@@ -97,10 +119,10 @@
 }
 
 /* --------------------------------------------------------------------------
-   Mobile Phones (<= 480px)
+   Small Phones (<= 520px)
    -------------------------------------------------------------------------- */
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
     .container {
         padding-inline: var(--space-3);
     }
@@ -109,6 +131,7 @@
         padding-block: var(--space-5);
     }
 
+    .product-grid,
     .grid-4,
     .grid-3,
     .grid-2 {
@@ -129,7 +152,6 @@
         flex-wrap: wrap;
     }
 
-    /* Full-width mobile action buttons */
     .card-footer,
     .modal-footer,
     .product-card-actions,

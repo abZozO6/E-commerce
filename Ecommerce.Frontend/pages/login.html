@@ -7,10 +7,80 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/auth.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container auth-shell">
+            <div class="auth-card">
+                <div class="auth-header">
+                    <h1 class="auth-title">Welcome back</h1>
+                    <p class="auth-subtitle">Sign in to access your cart, orders, and saved addresses.</p>
+                </div>
+
+                <div id="login-alert" class="alert alert-error auth-banner hidden" role="alert"></div>
+                <div id="login-rate-limit" class="alert alert-warning rate-limit-banner hidden" role="status">
+                    <span id="login-rate-limit-text">Too many login attempts.</span>
+                    <span id="login-rate-limit-timer" class="rate-limit-countdown"></span>
+                </div>
+
+                <form id="login-form" novalidate>
+                    <div class="form-group">
+                        <label for="login-email" class="form-label">Email address</label>
+                        <input
+                            id="login-email"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            autocomplete="email"
+                            placeholder="you@example.com"
+                            required
+                        >
+                        <span id="login-email-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="login-password" class="form-label">Password</label>
+                        <div class="password-field">
+                            <input
+                                id="login-password"
+                                name="password"
+                                type="password"
+                                class="form-control"
+                                autocomplete="current-password"
+                                placeholder="Enter your password"
+                                required
+                            >
+                            <button
+                                id="login-password-toggle"
+                                type="button"
+                                class="password-toggle"
+                                aria-label="Show password"
+                                aria-pressed="false"
+                            >Show</button>
+                        </div>
+                        <span id="login-password-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="auth-actions">
+                        <button id="login-submit" type="submit" class="btn btn-primary btn-block btn-lg">
+                            Sign In
+                        </button>
+                    </div>
+                </form>
+
+                <div class="auth-footer">
+                    <span>Don&apos;t have an account?</span>
+                    <a href="/pages/register.html">Create one</a>
+                </div>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/login.js"></script>
 </body>
 </html>

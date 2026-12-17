@@ -1,0 +1,109 @@
+/* ==========================================================================
+   auth.css — Login & Registration Page Layout and Form Enhancements
+   ========================================================================== */
+
+.auth-shell {
+    min-height: calc(100vh - var(--navbar-height) - 120px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-block: var(--space-7);
+}
+
+.auth-card {
+    width: min(460px, 100%);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    padding: var(--space-7);
+}
+
+.auth-header {
+    text-align: center;
+    margin-bottom: var(--space-6);
+}
+
+.auth-title {
+    margin-bottom: var(--space-2);
+    font-size: var(--text-2xl);
+    font-weight: 700;
+    color: var(--color-text-primary);
+}
+
+.auth-subtitle {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.auth-banner {
+    margin-bottom: var(--space-4);
+}
+
+.rate-limit-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+    font-weight: 500;
+}
+
+.rate-limit-countdown {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+}
+
+.password-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.password-field .form-control {
+    padding-right: 4.5rem;
+}
+
+.password-toggle {
+    position: absolute;
+    right: var(--space-2);
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface);
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.password-toggle:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    background-color: var(--color-primary-soft);
+}
+
+.auth-actions {
+    margin-top: var(--space-5);
+}
+
+.auth-footer {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-border);
+    text-align: center;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.auth-footer a {
+    font-weight: 600;
+}
+
+@media (max-width: 520px) {
+    .auth-card {
+        padding: var(--space-5);
+    }
+}

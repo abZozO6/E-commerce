@@ -7,10 +7,120 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/auth.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container auth-shell">
+            <div class="auth-card">
+                <div class="auth-header">
+                    <h1 class="auth-title">Create your account</h1>
+                    <p class="auth-subtitle">Join Ecommerce Store to track orders and manage checkout.</p>
+                </div>
+
+                <div id="register-alert" class="alert alert-error auth-banner hidden" role="alert"></div>
+                <div id="register-rate-limit" class="alert alert-warning rate-limit-banner hidden" role="status">
+                    <span id="register-rate-limit-text">Too many registration attempts.</span>
+                    <span id="register-rate-limit-timer" class="rate-limit-countdown"></span>
+                </div>
+
+                <form id="register-form" novalidate>
+                    <div class="form-group">
+                        <label for="register-fullName" class="form-label">Full name</label>
+                        <input
+                            id="register-fullName"
+                            name="fullName"
+                            type="text"
+                            class="form-control"
+                            autocomplete="name"
+                            placeholder="Jane Doe"
+                            maxlength="150"
+                            required
+                        >
+                        <span id="register-fullName-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="register-email" class="form-label">Email address</label>
+                        <input
+                            id="register-email"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            autocomplete="email"
+                            placeholder="you@example.com"
+                            maxlength="256"
+                            required
+                        >
+                        <span id="register-email-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="register-password" class="form-label">Password</label>
+                        <div class="password-field">
+                            <input
+                                id="register-password"
+                                name="password"
+                                type="password"
+                                class="form-control"
+                                autocomplete="new-password"
+                                placeholder="At least 8 characters"
+                                required
+                            >
+                            <button
+                                id="register-password-toggle"
+                                type="button"
+                                class="password-toggle"
+                                aria-label="Show password"
+                                aria-pressed="false"
+                            >Show</button>
+                        </div>
+                        <span class="form-hint">Minimum 8 characters, maximum 72 UTF-8 bytes.</span>
+                        <span id="register-password-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="register-confirmPassword" class="form-label">Confirm password</label>
+                        <div class="password-field">
+                            <input
+                                id="register-confirmPassword"
+                                name="confirmPassword"
+                                type="password"
+                                class="form-control"
+                                autocomplete="new-password"
+                                placeholder="Re-enter your password"
+                                required
+                            >
+                            <button
+                                id="register-confirmPassword-toggle"
+                                type="button"
+                                class="password-toggle"
+                                aria-label="Show confirm password"
+                                aria-pressed="false"
+                            >Show</button>
+                        </div>
+                        <span id="register-confirmPassword-error" class="form-error" aria-live="polite"></span>
+                    </div>
+
+                    <div class="auth-actions">
+                        <button id="register-submit" type="submit" class="btn btn-primary btn-block btn-lg">
+                            Create Account
+                        </button>
+                    </div>
+                </form>
+
+                <div class="auth-footer">
+                    <span>Already have an account?</span>
+                    <a href="/pages/login.html">Sign in</a>
+                </div>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/register.js"></script>
 </body>
 </html>

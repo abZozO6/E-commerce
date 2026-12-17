@@ -1,27 +1,35 @@
 /* ==========================================================================
-   components.css — Reusable UI Components
+   components.css — Signature SaaS Storefront & Reusable UI Components
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Navbar, Mobile Drawer & Footer
+   1. Top Navbar, Search Pill, Mobile Drawer & Footer
    -------------------------------------------------------------------------- */
 
 .navbar {
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    height: var(--navbar-height);
+    min-height: var(--navbar-height);
     background-color: var(--color-surface);
     border-bottom: 1px solid var(--color-border);
     box-shadow: var(--shadow-xs);
 }
 
 .navbar-inner {
-    height: 100%;
+    min-height: var(--navbar-height);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-5);
+}
+
+.navbar-left {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .navbar-brand {
@@ -29,14 +37,95 @@
     align-items: center;
     gap: var(--space-2);
     font-size: var(--text-lg);
-    font-weight: 700;
+    font-weight: 800;
     color: var(--color-text-primary);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
     flex-shrink: 0;
 }
 
 .navbar-brand:hover {
     color: var(--color-primary);
+}
+
+.navbar-brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, var(--color-primary), var(--color-primary-hover));
+    color: var(--color-text-inverse);
+    box-shadow: 0 4px 12px rgba(99, 91, 255, 0.25);
+}
+
+.navbar-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 320px;
+    max-width: 400px;
+}
+
+.navbar-search-icon {
+    position: absolute;
+    left: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-muted);
+    pointer-events: none;
+}
+
+.navbar-search-input {
+    width: 100%;
+    height: 40px;
+    padding: 0 42px 0 40px;
+    background-color: var(--color-surface-subtle);
+    border: 1.5px solid transparent;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+    color: var(--color-text-primary);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.navbar-search-input::placeholder {
+    color: var(--color-text-muted);
+}
+
+.navbar-search-input:focus {
+    outline: none;
+    background-color: var(--color-surface);
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+.navbar-search-submit {
+    position: absolute;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background-color: transparent;
+    color: var(--color-text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.navbar-search-submit:hover {
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
+}
+
+.navbar-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-shrink: 0;
 }
 
 .navbar-nav {
@@ -48,12 +137,13 @@
 .nav-link {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
+    gap: 0.45rem;
+    padding: 0.5rem 0.8rem;
+    border-radius: var(--radius-pill);
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--color-text-secondary);
+    white-space: nowrap;
     transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
@@ -68,6 +158,20 @@
     font-weight: 600;
 }
 
+.nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.nav-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
 .navbar-actions {
     display: flex;
     align-items: center;
@@ -78,11 +182,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.25rem;
-    height: 1.25rem;
-    padding-inline: 0.35rem;
-    border-radius: var(--radius-full);
-    background-color: var(--color-primary);
+    min-width: 1.3rem;
+    height: 1.3rem;
+    padding-inline: 0.38rem;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-cart-accent);
     color: var(--color-text-inverse);
     font-size: 0.72rem;
     font-weight: 700;
@@ -93,6 +197,32 @@
     position: relative;
 }
 
+.user-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0.3rem 0.75rem 0.3rem 0.35rem;
+    background-color: var(--color-surface-subtle);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--color-text-primary);
+}
+
+.user-avatar-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
+    font-size: var(--text-xs);
+    font-weight: 700;
+}
+
 .user-menu-trigger {
     display: inline-flex;
     align-items: center;
@@ -100,7 +230,7 @@
     padding: var(--space-2) var(--space-3);
     background-color: var(--color-surface-subtle);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-pill);
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--color-text-primary);
@@ -121,7 +251,7 @@
     padding: var(--space-2);
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
     display: none;
 }
@@ -140,7 +270,7 @@
     padding: var(--space-2) var(--space-3);
     border: 0;
     background: transparent;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     font-size: var(--text-sm);
     color: var(--color-text-secondary);
     text-align: left;
@@ -160,7 +290,7 @@
     height: 40px;
     padding: 0;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background-color: var(--color-surface);
     color: var(--color-text-primary);
 }
@@ -173,7 +303,7 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-drawer);
-    background-color: rgba(15, 23, 42, 0.45);
+    background-color: rgba(17, 24, 39, 0.45);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--transition-base);
@@ -245,7 +375,295 @@
 }
 
 /* --------------------------------------------------------------------------
-   2. Admin Sidebar Layout
+   2. Horizontal Category Pill Strip
+   -------------------------------------------------------------------------- */
+
+.category-pills {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding: var(--space-2) 0 var(--space-3);
+    scrollbar-width: thin;
+}
+
+.category-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0.55rem 1.1rem;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-xs);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-primary);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition:
+        background-color var(--transition-fast),
+        border-color var(--transition-fast),
+        color var(--transition-fast),
+        box-shadow var(--transition-fast),
+        transform var(--transition-fast);
+}
+
+.category-pill:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    transform: translateY(-1px);
+}
+
+.category-pill.active {
+    background-color: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-text-inverse);
+    box-shadow: 0 6px 16px rgba(99, 91, 255, 0.25);
+}
+
+/* --------------------------------------------------------------------------
+   3. Storefront 2-Column Catalog Layout & Filter Sidebar Cards
+   -------------------------------------------------------------------------- */
+
+.catalog-layout {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    gap: var(--space-6);
+    align-items: start;
+}
+
+.catalog-main {
+    min-width: 0;
+}
+
+.product-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5);
+}
+
+.filter-drawer-toggle {
+    display: none;
+}
+
+.filter-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.filter-card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: var(--space-5);
+    box-shadow: var(--shadow-sm);
+}
+
+.filter-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+}
+
+.filter-card-title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 700;
+    color: var(--color-text-primary);
+}
+
+.filter-reset-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    transition: color var(--transition-fast);
+}
+
+.filter-reset-btn:hover {
+    color: var(--color-primary);
+}
+
+/* Price Range Control */
+.price-range-control {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.price-range-badges {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.price-pill-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.28rem 0.7rem;
+    background-color: var(--color-text-primary);
+    color: var(--color-text-inverse);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.price-slider-track {
+    position: relative;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(
+        90deg,
+        var(--color-border) 0%,
+        var(--color-primary) 0%,
+        var(--color-primary) 100%,
+        var(--color-border) 100%
+    );
+    margin-block: var(--space-2);
+}
+
+.price-range-slider {
+    width: 100%;
+    height: 6px;
+    margin: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-primary) 100%);
+    border-radius: var(--radius-pill);
+    outline: none;
+    cursor: pointer;
+}
+
+.price-range-slider::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface);
+    border: 3px solid var(--color-primary);
+    box-shadow: 0 2px 6px rgba(99, 91, 255, 0.3);
+    cursor: pointer;
+    transition: transform var(--transition-fast);
+}
+
+.price-range-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.1);
+}
+
+.price-range-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface);
+    border: 3px solid var(--color-primary);
+    box-shadow: 0 2px 6px rgba(99, 91, 255, 0.3);
+    cursor: pointer;
+}
+
+.price-range-inputs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+
+/* Custom Purple Checkboxes */
+.filter-check-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.filter-check-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 0.35rem 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.filter-check-row:hover {
+    color: var(--color-text-primary);
+}
+
+.custom-checkbox {
+    position: relative;
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    margin: 0;
+    background-color: var(--color-surface);
+    border: 1.5px solid var(--color-border-strong);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.custom-checkbox:checked {
+    background-color: var(--color-primary);
+    border-color: var(--color-primary);
+}
+
+.custom-checkbox:checked::after {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: 2px;
+    width: 5px;
+    height: 10px;
+    border: solid var(--color-text-inverse);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+
+/* Segmented Pill Toggles */
+.pill-toggle-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding: 4px;
+    background-color: var(--color-surface-subtle);
+    border-radius: var(--radius-pill);
+}
+
+.pill-toggle-btn {
+    padding: 0.45rem 0.75rem;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background-color: transparent;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.pill-toggle-btn:hover {
+    color: var(--color-text-primary);
+}
+
+.pill-toggle-btn.active {
+    background-color: var(--color-primary);
+    color: var(--color-text-inverse);
+    box-shadow: 0 3px 10px rgba(99, 91, 255, 0.25);
+}
+
+/* --------------------------------------------------------------------------
+   4. Admin Sidebar Layout
    -------------------------------------------------------------------------- */
 
 .admin-layout {
@@ -261,9 +679,9 @@
     top: calc(var(--navbar-height) + var(--space-5));
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-md);
     padding: var(--space-3);
-    box-shadow: var(--shadow-xs);
+    box-shadow: var(--shadow-sm);
 }
 
 .admin-sidebar-title {
@@ -287,7 +705,7 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--color-text-secondary);
@@ -310,7 +728,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   3. Buttons
+   5. Buttons
    -------------------------------------------------------------------------- */
 
 .btn {
@@ -319,9 +737,9 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    padding: 0.6rem 1.1rem;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
+    padding: 0.625rem 1.2rem;
+    border: 1.5px solid transparent;
+    border-radius: var(--radius-sm);
     font-size: var(--text-sm);
     font-weight: 600;
     line-height: 1.25;
@@ -332,12 +750,14 @@
         border-color var(--transition-fast),
         color var(--transition-fast),
         box-shadow var(--transition-fast),
+        transform var(--transition-fast),
         opacity var(--transition-fast);
 }
 
 .btn-primary {
     background-color: var(--color-primary);
     color: var(--color-text-inverse);
+    box-shadow: 0 4px 12px rgba(99, 91, 255, 0.2);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -358,13 +778,13 @@
 }
 
 .btn-outline {
-    background-color: transparent;
+    background-color: var(--color-surface);
     border-color: var(--color-border-strong);
     color: var(--color-text-primary);
 }
 
 .btn-outline:hover:not(:disabled) {
-    background-color: var(--color-surface-subtle);
+    background-color: var(--color-primary-soft);
     border-color: var(--color-primary);
     color: var(--color-primary);
 }
@@ -390,13 +810,13 @@
 }
 
 .btn-sm {
-    padding: 0.375rem 0.75rem;
+    padding: 0.42rem 0.85rem;
     font-size: var(--text-xs);
     border-radius: var(--radius-sm);
 }
 
 .btn-lg {
-    padding: 0.8rem 1.5rem;
+    padding: 0.85rem 1.6rem;
     font-size: var(--text-base);
     border-radius: var(--radius-md);
 }
@@ -425,7 +845,7 @@
     height: 1em;
     border: 2px solid currentColor;
     border-right-color: transparent;
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-pill);
     color: var(--color-text-inverse);
     animation: ui-spin 0.65s linear infinite;
 }
@@ -437,7 +857,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   4. Forms, Validation & Alerts
+   6. Forms, Validation & Alerts
    -------------------------------------------------------------------------- */
 
 .form-group {
@@ -457,14 +877,14 @@
 .form-select,
 .form-textarea {
     width: 100%;
-    padding: 0.6rem 0.85rem;
-    background-color: var(--color-surface);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-md);
+    padding: 0.625rem 0.9rem;
+    background-color: var(--color-surface-subtle);
+    border: 1.5px solid var(--color-border);
+    border-radius: var(--radius-sm);
     font-size: var(--text-sm);
     line-height: 1.5;
     color: var(--color-text-primary);
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .form-control::placeholder,
@@ -476,6 +896,7 @@
 .form-select:focus,
 .form-textarea:focus {
     outline: none;
+    background-color: var(--color-surface);
     border-color: var(--color-primary);
     box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
@@ -483,7 +904,7 @@
 .form-control:disabled,
 .form-select:disabled,
 .form-textarea:disabled {
-    background-color: var(--color-surface-subtle);
+    background-color: var(--color-background);
     color: var(--color-text-muted);
     cursor: not-allowed;
 }
@@ -507,6 +928,7 @@
 
 .is-invalid {
     border-color: var(--color-danger) !important;
+    background-color: var(--color-surface) !important;
 }
 
 .is-invalid:focus {
@@ -519,7 +941,7 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border: 1px solid transparent;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     font-size: var(--text-sm);
     line-height: 1.45;
 }
@@ -549,14 +971,14 @@
 }
 
 /* --------------------------------------------------------------------------
-   5. Cards & Product Cards
+   7. Cards & Signature Product Cards
    -------------------------------------------------------------------------- */
 
 .card {
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-xs);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
     overflow: hidden;
 }
 
@@ -587,15 +1009,16 @@
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-xs);
-    overflow: hidden;
+    padding: var(--space-3);
+    box-shadow: var(--shadow-sm);
     display: flex;
     flex-direction: column;
-    transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
+    gap: var(--space-3);
+    transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-fast);
 }
 
 .product-card:hover {
-    transform: translateY(-2px);
+    transform: translateY(-4px);
     box-shadow: var(--shadow-md);
     border-color: var(--color-border-strong);
 }
@@ -603,15 +1026,31 @@
 .product-card-media {
     position: relative;
     aspect-ratio: 4 / 3;
-    background-color: var(--color-surface-subtle);
-    overflow: hidden;
-    border-bottom: 1px solid var(--color-border);
+    background-color: var(--color-stage);
+    border-radius: var(--radius-md);
+    overflow: visible;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .product-card-media img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    border-radius: var(--radius-md);
+    transition: transform var(--transition-base);
+}
+
+.product-card:hover .product-card-media img {
+    transform: scale(1.03);
+}
+
+.product-card-stage-icon {
+    color: var(--color-text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .product-card-badge {
@@ -620,51 +1059,126 @@
     left: var(--space-3);
 }
 
+.rating-chip {
+    position: absolute;
+    top: var(--space-3);
+    right: var(--space-3);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    padding: 0.25rem 0.6rem;
+    background-color: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(6px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-xs);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.rating-chip-star {
+    color: var(--color-highlight);
+    display: inline-flex;
+    align-items: center;
+}
+
+.product-badge-top {
+    position: absolute;
+    left: 50%;
+    bottom: -10px;
+    transform: translateX(-50%);
+    z-index: 2;
+    padding: 0.24rem 0.75rem;
+    background-color: var(--color-highlight);
+    color: var(--color-highlight-ink);
+    border-radius: var(--radius-pill);
+    box-shadow: 0 3px 10px rgba(17, 24, 39, 0.12);
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
 .product-card-body {
-    padding: var(--space-4);
+    padding: var(--space-2) var(--space-2) 0;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    text-align: center;
     flex: 1 1 auto;
-    gap: var(--space-2);
+    gap: var(--space-1);
 }
 
 .product-card-meta {
+    width: 100%;
     font-size: var(--text-xs);
     color: var(--color-text-muted);
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     gap: var(--space-2);
 }
 
 .product-card-title {
     margin: 0;
+    width: 100%;
     font-size: var(--text-base);
     font-weight: 600;
     color: var(--color-text-primary);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+    white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .product-card-price {
-    margin-top: auto;
-    padding-top: var(--space-2);
-    font-size: var(--text-lg);
+    margin-top: var(--space-1);
+    font-size: var(--text-base);
     font-weight: 700;
     color: var(--color-text-primary);
     font-variant-numeric: tabular-nums;
 }
 
 .product-card-actions {
-    padding: 0 var(--space-4) var(--space-4);
+    padding: 0 var(--space-2) var(--space-2);
     display: flex;
+    align-items: center;
+    justify-content: center;
     gap: var(--space-2);
 }
 
+.price-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 0.5rem 1.15rem;
+    background-color: var(--color-surface);
+    border: 1.5px solid var(--color-primary);
+    border-radius: var(--radius-pill);
+    color: var(--color-primary);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.price-pill-btn:hover:not(:disabled) {
+    background-color: var(--color-primary);
+    color: var(--color-text-inverse);
+    box-shadow: 0 6px 16px rgba(99, 91, 255, 0.25);
+    transform: translateY(-1px);
+}
+
+.price-pill-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 /* --------------------------------------------------------------------------
-   6. Data Tables
+   8. Data Tables
    -------------------------------------------------------------------------- */
 
 .table-wrapper {
@@ -672,8 +1186,8 @@
     overflow-x: auto;
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-xs);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
 }
 
 .table {
@@ -696,7 +1210,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
     white-space: nowrap;
 }
 
@@ -705,7 +1219,7 @@
 }
 
 .table tbody tr:hover {
-    background-color: var(--color-surface-subtle);
+    background-color: var(--color-stage);
 }
 
 .table tbody tr:last-child td {
@@ -729,15 +1243,15 @@
 }
 
 /* --------------------------------------------------------------------------
-   7. Status Badges (Aligned to Backend Order & Payment Enums)
+   9. Status Badges (Aligned to Backend Order & Payment Enums)
    -------------------------------------------------------------------------- */
 
 .badge {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.2rem 0.6rem;
-    border-radius: var(--radius-full);
+    padding: 0.24rem 0.68rem;
+    border-radius: var(--radius-pill);
     border: 1px solid transparent;
     font-size: var(--text-xs);
     font-weight: 600;
@@ -811,7 +1325,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   8. Toast Notifications
+   10. Toast Notifications
    -------------------------------------------------------------------------- */
 
 .toast-container {
@@ -836,7 +1350,7 @@
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
     border-left: 4px solid var(--color-info);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     box-shadow: var(--shadow-lg);
     font-size: var(--text-sm);
     color: var(--color-text-primary);
@@ -887,7 +1401,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   9. Pagination
+   11. Pagination
    -------------------------------------------------------------------------- */
 
 .pagination {
@@ -901,7 +1415,7 @@
 
 .pagination-summary {
     font-size: var(--text-sm);
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
 }
 
 .pagination-controls {
@@ -912,32 +1426,32 @@
 }
 
 .page-btn {
-    min-width: 2.25rem;
-    height: 2.25rem;
+    min-width: 2.3rem;
+    height: 2.3rem;
     padding-inline: var(--space-3);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-pill);
     font-size: var(--text-sm);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--color-text-secondary);
     transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .page-btn:hover:not(:disabled) {
-    background-color: var(--color-surface-subtle);
-    border-color: var(--color-border-strong);
-    color: var(--color-text-primary);
+    background-color: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
 }
 
 .page-btn.active {
     background-color: var(--color-primary);
     border-color: var(--color-primary);
     color: var(--color-text-inverse);
-    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(99, 91, 255, 0.25);
 }
 
 .page-btn:disabled {
@@ -945,8 +1459,14 @@
     cursor: not-allowed;
 }
 
+.page-ellipsis {
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+}
+
 /* --------------------------------------------------------------------------
-   10. Modals, Loaders, Skeletons & Empty States
+   12. Modals, Loaders, Skeletons & Empty States
    -------------------------------------------------------------------------- */
 
 .modal-backdrop {
@@ -954,7 +1474,8 @@
     inset: 0;
     z-index: var(--z-modal);
     padding: var(--space-4);
-    background-color: rgba(15, 23, 42, 0.52);
+    background-color: rgba(17, 24, 39, 0.52);
+    backdrop-filter: blur(3px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -965,7 +1486,7 @@
     max-height: calc(100vh - var(--space-7));
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
     display: flex;
     flex-direction: column;
@@ -1017,7 +1538,7 @@
     height: 1.5rem;
     border: 2.5px solid var(--color-border);
     border-top-color: var(--color-primary);
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-pill);
     animation: ui-spin 0.7s linear infinite;
 }
 
@@ -1059,7 +1580,7 @@
     padding: var(--space-8) var(--space-5);
     background-color: var(--color-surface);
     border: 1px dashed var(--color-border-strong);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-md);
     text-align: center;
     display: flex;
     flex-direction: column;
@@ -1070,9 +1591,9 @@
 .empty-state-icon {
     width: 3rem;
     height: 3rem;
-    border-radius: var(--radius-full);
-    background-color: var(--color-surface-subtle);
-    color: var(--color-text-muted);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1082,7 +1603,7 @@
 .empty-state-title {
     margin: 0;
     font-size: var(--text-lg);
-    font-weight: 600;
+    font-weight: 700;
     color: var(--color-text-primary);
 }
 
@@ -1090,11 +1611,11 @@
     margin: 0;
     max-width: 44ch;
     font-size: var(--text-sm);
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
 }
 
 /* --------------------------------------------------------------------------
-   11. Keyframes
+   13. Keyframes
    -------------------------------------------------------------------------- */
 
 @keyframes ui-spin {

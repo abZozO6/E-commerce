@@ -7,10 +7,163 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/storefront.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack">
+            <div class="flex-between">
+                <div>
+                    <h1 style="margin-bottom: var(--space-1);">Product Catalog</h1>
+                    <p class="text-secondary" style="margin: 0;">Explore our curated products with instant filtering and sorting.</p>
+                </div>
+            </div>
+
+            <!-- Horizontal Category Pill Strip -->
+            <div id="catalog-categories" class="category-pills" role="tablist" aria-label="Filter by category"></div>
+
+            <!-- Mobile Filter Drawer Toggle -->
+            <button
+                id="catalog-filter-toggle"
+                type="button"
+                class="btn btn-outline filter-drawer-toggle"
+                aria-expanded="false"
+                aria-controls="catalog-filter-sidebar"
+            >
+                <span>Filters</span>
+                <span>&#9776;</span>
+            </button>
+
+            <!-- 2-Column Catalog Layout -->
+            <div class="catalog-layout">
+                <!-- Left Filter Sidebar -->
+                <aside id="catalog-filter-sidebar" class="filter-sidebar is-collapsed" aria-label="Catalog filters">
+                    <!-- Search Filter Card (synced with navbar search) -->
+                    <div class="filter-card">
+                        <div class="filter-card-header">
+                            <h2 class="filter-card-title">Search</h2>
+                            <button id="filter-search-reset" type="button" class="filter-reset-btn">Reset</button>
+                        </div>
+                        <input
+                            id="filter-search-input"
+                            type="search"
+                            class="form-control"
+                            placeholder="Filter by keyword..."
+                            maxlength="200"
+                            aria-label="Filter products by keyword"
+                        >
+                    </div>
+
+                    <!-- Price Range Filter Card -->
+                    <div class="filter-card">
+                        <div class="filter-card-header">
+                            <h2 class="filter-card-title">Price Range</h2>
+                            <button id="filter-price-reset" type="button" class="filter-reset-btn">Reset</button>
+                        </div>
+                        <div class="price-range-control">
+                            <div class="price-range-badges">
+                                <span id="filter-min-badge" class="price-pill-badge">$0</span>
+                                <span id="filter-max-badge" class="price-pill-badge">Any</span>
+                            </div>
+                            <div class="price-range-inputs">
+                                <div>
+                                    <label for="filter-min-price" class="sr-only">Minimum price</label>
+                                    <input
+                                        id="filter-min-price"
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        class="form-control"
+                                        placeholder="Min $"
+                                    >
+                                </div>
+                                <div>
+                                    <label for="filter-max-price" class="sr-only">Maximum price</label>
+                                    <input
+                                        id="filter-max-price"
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        class="form-control"
+                                        placeholder="Max $"
+                                    >
+                                </div>
+                            </div>
+                            <span id="filter-price-error" class="form-error" aria-live="polite"></span>
+                        </div>
+                    </div>
+
+                    <!-- Brands Filter Card -->
+                    <div class="filter-card">
+                        <div class="filter-card-header">
+                            <h2 class="filter-card-title">Brands</h2>
+                            <button id="filter-brand-reset" type="button" class="filter-reset-btn">Reset</button>
+                        </div>
+                        <div id="filter-brands-list" class="filter-check-list"></div>
+                    </div>
+
+                    <!-- Availability Segmented Toggle Card -->
+                    <div class="filter-card">
+                        <div class="filter-card-header">
+                            <h2 class="filter-card-title">Availability</h2>
+                        </div>
+                        <div class="pill-toggle-group" role="group" aria-label="Availability filter">
+                            <button id="availability-all-btn" type="button" class="pill-toggle-btn active">All Items</button>
+                            <button id="availability-instock-btn" type="button" class="pill-toggle-btn">In Stock</button>
+                        </div>
+                    </div>
+                </aside>
+
+                <!-- Right Catalog Panel -->
+                <div class="catalog-main">
+                    <!-- Toolbar -->
+                    <div class="catalog-toolbar">
+                        <div class="flex">
+                            <strong id="catalog-count" class="text-sm">Loading products...</strong>
+                        </div>
+                        <div class="catalog-toolbar-controls">
+                            <label for="catalog-sort" class="sr-only">Sort products</label>
+                            <select id="catalog-sort" class="form-select toolbar-select">
+                                <option value="newest">Newest Arrivals</option>
+                                <option value="price_asc">Price: Low to High</option>
+                                <option value="price_desc">Price: High to Low</option>
+                                <option value="name_asc">Name: A to Z</option>
+                                <option value="name_desc">Name: Z to A</option>
+                            </select>
+
+                            <label for="catalog-page-size" class="sr-only">Items per page</label>
+                            <select id="catalog-page-size" class="form-select toolbar-page-size">
+                                <option value="12">12 / page</option>
+                                <option value="20">20 / page</option>
+                                <option value="40">40 / page</option>
+                            </select>
+
+                            <button id="catalog-reset-all" type="button" class="btn btn-ghost btn-sm">
+                                Reset All Filters
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Active Filter Chips -->
+                    <div id="catalog-active-chips" class="active-filter-chips hidden" aria-label="Active filters"></div>
+
+                    <!-- Error Banner -->
+                    <div id="catalog-error" class="hidden" style="margin-bottom: var(--space-4);"></div>
+
+                    <!-- 3-Column Product Grid -->
+                    <div id="catalog-grid" class="product-grid"></div>
+
+                    <!-- Pagination -->
+                    <div id="catalog-pagination" class="hidden"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/products.js"></script>
 </body>
 </html>

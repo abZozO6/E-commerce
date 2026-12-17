@@ -7,10 +7,23 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/product-details.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <div class="container section stack-lg" id="product-details-root">
+            <div class="skeleton" style="height: 24px; width: 260px;"></div>
+            <div class="product-detail-layout">
+                <div class="skeleton" style="aspect-ratio: 4 / 3; border-radius: 20px;"></div>
+                <div class="skeleton" style="height: 360px; border-radius: 20px;"></div>
+            </div>
+        </div>
+    </main>
+
     <footer id="footer-root"></footer>
+
+    <script type="module" src="/js/pages/product-details.js"></script>
 </body>
 </html>

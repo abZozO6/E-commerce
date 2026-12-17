@@ -197,7 +197,7 @@ globalThis.location = globalThis.window.location;
 
 const { calculatePageWindow, renderPagination } = await import('../js/components/pagination.js');
 const { formatApiErrorMessage, showApiError, showToast } = await import('../js/components/toast.js');
-const { initNavbar, updateCartBadge } = await import('../js/components/navbar.js');
+const { initNavbar, updateCartBadge, buildProductSearchUrl } = await import('../js/components/navbar.js');
 const { initFooter } = await import('../js/components/footer.js');
 const { ApiError } = await import('../js/api.js');
 const { saveSession } = await import('../js/auth.js');
@@ -333,4 +333,34 @@ test('initNavbar renders role-appropriate links, updates cart badge on cart:upda
     assert.ok(footerRoot.classList.contains('footer'));
     const footerAnchors = footerRoot.collect((el) => el.tagName === 'A');
     assert.equal(footerAnchors.length, 5);
+});
+
+test('navbar search form exists and safely encodes searchTerm query submission', () => {
+    clearAuth();
+    initNavbar();
+
+    assert.equal(buildProductSearchUrl('  wireless & ANC  '), '/pages/products.html?searchTerm=wireless%20%26%20ANC');
+    assert.equal(buildProductSearchUrl('   '), '/pages/products.html');
+
+    const searchForms = navbarRoot.collect((el) => el.tagName === 'FORM' && el.classList.contains('navbar-search'));
+    assert.ok(searchForms.length >= 1);
+
+    const desktopForm = searchForms[0];
+    const searchInput = desktopForm.collect((el) => el.tagName === 'INPUT' && el.classList.contains('navbar-search-input'))[0];
+    assert.ok(searchInput);
+    searchInput.value = 'mechanical keyboard <pro>';
+
+    let prevented = false;
+    desktopForm.dispatchEvent({
+        type: 'submit',
+        preventDefault() {
+            prevented = true;
+        }
+    });
+
+    assert.equal(prevented, true);
+    assert.equal(
+        globalThis.window.location.href,
+        '/pages/products.html?searchTerm=mechanical%20keyboard%20%3Cpro%3E'
+    );
 });

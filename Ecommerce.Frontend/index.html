@@ -7,72 +7,54 @@
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/responsive.css">
+    <link rel="stylesheet" href="/css/pages/storefront.css">
 </head>
 <body>
     <header id="navbar-root"></header>
-    <main id="app"></main>
+
+    <main id="app">
+        <section class="container section stack-lg">
+            <!-- Storefront Hero -->
+            <div class="storefront-hero">
+                <div class="storefront-hero-copy stack-sm">
+                    <h1>Discover Curated Essentials</h1>
+                    <p>Browse our latest arrivals across top categories and trusted brands.</p>
+                </div>
+                <div class="flex">
+                    <a href="/pages/products.html" class="btn btn-primary btn-lg">Browse All Products</a>
+                </div>
+            </div>
+
+            <!-- Horizontal Category Pill Strip -->
+            <section aria-label="Browse by category">
+                <div id="home-categories" class="category-pills"></div>
+                <div id="home-categories-error" class="hidden"></div>
+            </section>
+
+            <!-- Active Brands Strip -->
+            <section class="stack-sm" aria-label="Popular brands">
+                <div class="flex-between">
+                    <h2 style="margin: 0;">Featured Brands</h2>
+                    <a href="/pages/products.html" class="text-sm">View catalog &rarr;</a>
+                </div>
+                <div id="home-brands" class="brand-strip"></div>
+                <div id="home-brands-error" class="hidden"></div>
+            </section>
+
+            <!-- Newest Products Grid -->
+            <section class="stack" aria-label="Newest products">
+                <div class="flex-between">
+                    <h2 style="margin: 0;">Newest Arrivals</h2>
+                    <a href="/pages/products.html?sortBy=newest" class="btn btn-outline btn-sm">Browse All Products</a>
+                </div>
+                <div id="home-products-error" class="hidden"></div>
+                <div id="home-products-grid" class="product-grid"></div>
+            </section>
+        </section>
+    </main>
+
     <footer id="footer-root"></footer>
 
-    <script type="module">
-        import { api } from '/js/api.js';
-        import { initNavbar } from '/js/components/navbar.js';
-        import { initFooter } from '/js/components/footer.js';
-        import { showToast, showApiError } from '/js/components/toast.js';
-
-        initNavbar();
-        initFooter();
-
-        const app = document.getElementById('app');
-        const section = document.createElement('section');
-        section.className = 'container section stack';
-
-        const card = document.createElement('div');
-        card.className = 'card';
-
-        const header = document.createElement('div');
-        header.className = 'card-header';
-        const title = document.createElement('h1');
-        title.textContent = 'Ecommerce Store';
-        const statusBadge = document.createElement('span');
-        statusBadge.className = 'badge badge-warning';
-        statusBadge.textContent = 'Checking API...';
-        header.appendChild(title);
-        header.appendChild(statusBadge);
-
-        const body = document.createElement('div');
-        body.className = 'card-body stack';
-        const desc = document.createElement('p');
-        desc.className = 'text-muted';
-        desc.textContent = 'Phase 1 foundation shell active. Storefront catalog views will be wired in Phase 2.';
-
-        const actions = document.createElement('div');
-        actions.className = 'flex';
-        const toastBtn = document.createElement('button');
-        toastBtn.type = 'button';
-        toastBtn.className = 'btn btn-secondary btn-sm';
-        toastBtn.textContent = 'Test Toast Notification';
-        toastBtn.addEventListener('click', () => {
-            showToast('Shared toast component is working.', 'info');
-        });
-        actions.appendChild(toastBtn);
-
-        body.appendChild(desc);
-        body.appendChild(actions);
-
-        card.appendChild(header);
-        card.appendChild(body);
-        section.appendChild(card);
-        app.replaceChildren(section);
-
-        try {
-            const health = await api.get('/health', { auth: false, skipAuthRedirect: true });
-            statusBadge.className = 'badge badge-success';
-            statusBadge.textContent = `API Connected (${typeof health === 'string' ? health : 'OK'})`;
-        } catch (err) {
-            statusBadge.className = 'badge badge-danger';
-            statusBadge.textContent = 'API Offline';
-            showApiError(err, 'Unable to reach API health endpoint.');
-        }
-    </script>
+    <script type="module" src="/js/pages/home.js"></script>
 </body>
 </html>
