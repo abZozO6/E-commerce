@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Home - Ecommerce Store</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+    <main id="app"></main>
+
+    <script type="module">
+        import { API_BASE_URL } from '/js/config.js';
+
+        const app = document.getElementById('app');
+        const statusEl = document.createElement('p');
+        statusEl.textContent = 'Checking API connection...';
+        app.appendChild(statusEl);
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/health`);
+            if (response.ok) {
+                statusEl.textContent = `Connected (${response.status})`;
+            } else {
+                statusEl.textContent = `Error (${response.status})`;
+            }
+        } catch (err) {
+            statusEl.textContent = `Error: ${err.message}`;
+        }
+    </script>
+</body>
+</html>
