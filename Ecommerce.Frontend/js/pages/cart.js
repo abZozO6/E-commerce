@@ -14,16 +14,10 @@ import {
     removeItem,
     updateItemQuantity
 } from '../services/cart.service.js';
-import { formatCurrency, setButtonLoading } from '../utils.js';
+import { attachImageFallback, formatCurrency, isSafeHttpUrl, setButtonLoading } from '../utils.js';
 
 const PLACEHOLDER_SVG =
     '<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
-
-function isSafeImageUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    const trimmed = url.trim();
-    return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/');
-}
 
 /**
  * Returns true if any cart item has isAvailable === false.
@@ -185,11 +179,11 @@ export async function initCartPage() {
             // Thumbnail
             const thumb = document.createElement('div');
             thumb.className = 'cart-item-thumb';
-            if (isSafeImageUrl(item.imageUrl)) {
+            if (isSafeHttpUrl(item.imageUrl, { allowRelative: true })) {
                 const img = document.createElement('img');
                 img.src = item.imageUrl;
                 img.alt = item.productName || 'Product image';
-                img.addEventListener('error', () => {
+                attachImageFallback(img, () => {
                     thumb.innerHTML = PLACEHOLDER_SVG;
                 });
                 thumb.appendChild(img);

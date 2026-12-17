@@ -165,6 +165,15 @@
     gap: var(--space-2);
 }
 
+.admin-search-input {
+    max-width: 260px;
+}
+
+.admin-filter-select {
+    width: auto;
+    min-width: 150px;
+}
+
 .admin-table-card {
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
@@ -255,5 +264,16 @@
     .kpi-grid,
     .quick-actions-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .admin-toolbar-filters {
+        width: 100%;
+    }
+
+    .admin-toolbar-filters > input,
+    .admin-toolbar-filters > select {
+        flex: 1 1 100%;
+        max-width: 100%;
+        min-width: 0;
     }
 }

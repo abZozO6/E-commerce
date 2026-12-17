@@ -10,7 +10,7 @@ import {
     remove as removeCoupon,
     update as updateCoupon
 } from '../../services/coupons.service.js';
-import { formatCurrency, formatDateTime, getStatusBadgeClass, setButtonLoading } from '../../utils.js';
+import { bindModalDismiss, formatCurrency, formatDateTime, getStatusBadgeClass, setButtonLoading } from '../../utils.js';
 import { clearFieldError, mapValidationErrors, setFieldError } from '../auth-shared.js';
 
 function pad2(n) {
@@ -390,6 +390,7 @@ export async function initAdminCouponsPage() {
     addBtn?.addEventListener('click', () => openModal(null));
     document.getElementById('coupon-modal-close')?.addEventListener('click', closeModal);
     document.getElementById('coupon-modal-cancel')?.addEventListener('click', closeModal);
+    bindModalDismiss(backdrop, closeModal);
     filterCodeInput?.addEventListener('input', renderTable);
     filterStatusSelect?.addEventListener('change', renderTable);
 

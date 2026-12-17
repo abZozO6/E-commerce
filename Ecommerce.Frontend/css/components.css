@@ -201,6 +201,8 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+    max-width: 190px;
+    min-width: 0;
     padding: 0.3rem 0.75rem 0.3rem 0.35rem;
     background-color: var(--color-surface-subtle);
     border: 1px solid var(--color-border);
@@ -210,10 +212,19 @@
     color: var(--color-text-primary);
 }
 
+.user-pill-name,
+.mobile-drawer-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
 .user-avatar-dot {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     width: 28px;
     height: 28px;
     border-radius: var(--radius-pill);
@@ -1484,7 +1495,7 @@
 
 .modal {
     width: min(560px, 100%);
-    max-height: calc(100vh - var(--space-7));
+    max-height: min(90vh, calc(100vh - var(--space-6)));
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
@@ -1494,7 +1505,16 @@
     overflow: hidden;
 }
 
+.modal > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .modal-header {
+    flex-shrink: 0;
     padding: var(--space-4) var(--space-5);
     border-bottom: 1px solid var(--color-border);
     display: flex;
@@ -1504,11 +1524,14 @@
 }
 
 .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
     padding: var(--space-5);
     overflow-y: auto;
 }
 
 .modal-footer {
+    flex-shrink: 0;
     padding: var(--space-4) var(--space-5);
     border-top: 1px solid var(--color-border);
     background-color: var(--color-surface-subtle);

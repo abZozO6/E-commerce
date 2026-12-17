@@ -245,12 +245,14 @@ export function initNavbar(options = {}) {
         if (currentUser?.fullName) {
             const userPill = document.createElement('span');
             userPill.className = 'user-pill';
+            userPill.title = currentUser.fullName;
 
             const avatarDot = document.createElement('span');
             avatarDot.className = 'user-avatar-dot';
             avatarDot.textContent = getInitials(currentUser.fullName);
 
             const nameSpan = document.createElement('span');
+            nameSpan.className = 'user-pill-name';
             nameSpan.textContent = currentUser.fullName;
 
             userPill.appendChild(avatarDot);
@@ -295,6 +297,7 @@ export function initNavbar(options = {}) {
     drawerHeader.className = 'mobile-drawer-header';
 
     const drawerTitle = document.createElement('strong');
+    drawerTitle.className = 'mobile-drawer-title';
     drawerTitle.textContent = currentUser?.fullName ? currentUser.fullName : 'Menu';
 
     const drawerClose = document.createElement('button');

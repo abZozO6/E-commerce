@@ -23,7 +23,7 @@ import {
     remove as removeReview,
     update as updateReview
 } from '../services/reviews.service.js';
-import { formatCurrency, formatDate, setButtonLoading } from '../utils.js';
+import { attachImageFallback, formatCurrency, formatDate, isSafeHttpUrl, setButtonLoading } from '../utils.js';
 
 const MAX_REVIEW_COMMENT_LENGTH = 1000;
 const REVIEWS_PAGE_SIZE = 10;
@@ -40,9 +40,7 @@ function createPlaceholderStage() {
 }
 
 function isSafeImageUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    const trimmed = url.trim();
-    return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/');
+    return isSafeHttpUrl(url, { allowRelative: true });
 }
 
 /**
@@ -354,7 +352,7 @@ export async function initProductDetailsPage() {
             const img = document.createElement('img');
             img.src = imgObj.imageUrl;
             img.alt = imgObj.altText || product.name;
-            img.addEventListener('error', () => {
+            attachImageFallback(img, () => {
                 mainStage.replaceChildren(createPlaceholderStage());
             });
             mainStage.appendChild(img);
@@ -380,6 +378,11 @@ export async function initProductDetailsPage() {
             const thumbImg = document.createElement('img');
             thumbImg.src = imgObj.imageUrl;
             thumbImg.alt = imgObj.altText || product.name;
+            attachImageFallback(thumbImg, () => {
+                const fallback = createPlaceholderStage();
+                fallback.style.transform = 'scale(0.5)';
+                thumbBtn.replaceChildren(fallback);
+            });
             thumbBtn.appendChild(thumbImg);
 
             thumbBtn.addEventListener('click', () => {

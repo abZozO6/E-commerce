@@ -234,3 +234,90 @@ export function getStatusBadgeClass(status) {
     const normalized = status.trim().toLowerCase().replace(/[\s_-]+/g, '');
     return STATUS_BADGE_MAP[normalized] ?? 'badge-neutral';
 }
+
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+
+/**
+ * Validates that a URL uses http://, https://, or (optionally) a safe root-relative path.
+ * Rejects control characters, backslashes, protocol-relative //, javascript:, vbscript:, and data: URIs.
+ * @param {unknown} url
+ * @param {{ allowRelative?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function isSafeHttpUrl(url, { allowRelative = false } = {}) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+        return false;
+    }
+
+    if (allowRelative && trimmed.startsWith('/')) {
+        return !trimmed.includes('\\');
+    }
+
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Validates image URLs safely (alias over isSafeHttpUrl).
+ * @param {unknown} url
+ * @param {{ allowRelative?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function isSafeImageUrl(url, options = {}) {
+    return isSafeHttpUrl(url, options);
+}
+
+/**
+ * Attaches a one-time image load error fallback handler to prevent broken browser image icons.
+ * @param {HTMLImageElement | null | undefined} img
+ * @param {() => void} onFallback
+ */
+export function attachImageFallback(img, onFallback) {
+    if (!img || typeof img.addEventListener !== 'function' || typeof onFallback !== 'function') {
+        return;
+    }
+    img.addEventListener('error', () => {
+        onFallback();
+    }, { once: true });
+}
+
+/**
+ * Binds accessible backdrop-click and Escape-key dismissal to a modal backdrop element.
+ * @param {HTMLElement | null | undefined} backdropEl
+ * @param {() => void} onClose
+ * @param {{ doc?: Document | null }} [options]
+ * @returns {() => void} Cleanup callback
+ */
+export function bindModalDismiss(backdropEl, onClose, options = {}) {
+    if (!backdropEl || typeof onClose !== 'function') {
+        return () => {};
+    }
+
+    const doc = options.doc ?? globalThis.document ?? null;
+
+    const handleBackdropClick = (event) => {
+        if (event.target === backdropEl) {
+            onClose();
+        }
+    };
+
+    const handleKeyDown = (event) => {
+        if (event.key === 'Escape' && !backdropEl.classList?.contains('hidden')) {
+            onClose();
+        }
+    };
+
+    backdropEl.addEventListener?.('click', handleBackdropClick);
+    doc?.addEventListener?.('keydown', handleKeyDown);
+
+    return () => {
+        backdropEl.removeEventListener?.('click', handleBackdropClick);
+        doc?.removeEventListener?.('keydown', handleKeyDown);
+    };
+}

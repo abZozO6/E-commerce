@@ -4,7 +4,7 @@
  */
 
 import { ROUTES } from '../config.js';
-import { formatCurrency } from '../utils.js';
+import { attachImageFallback, formatCurrency, isSafeImageUrl } from '../utils.js';
 
 const PLACEHOLDER_SVG =
     '<svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>';
@@ -73,12 +73,12 @@ export function createProductCard(product, options = {}) {
     mediaLink.setAttribute('aria-label', productName);
 
     const imageUrl = typeof product?.imageUrl === 'string' ? product.imageUrl.trim() : '';
-    if (imageUrl && (imageUrl.startsWith('http://') || imageUrl.startsWith('https://') || imageUrl.startsWith('/'))) {
+    if (isSafeImageUrl(imageUrl, { allowRelative: true })) {
         const img = document.createElement('img');
         img.src = imageUrl;
         img.alt = productName;
         img.loading = 'lazy';
-        img.addEventListener?.('error', () => {
+        attachImageFallback(img, () => {
             mediaLink.replaceChildren(createStaticSvgWrap(PLACEHOLDER_SVG, 'product-card-stage-icon'));
         });
         mediaLink.appendChild(img);

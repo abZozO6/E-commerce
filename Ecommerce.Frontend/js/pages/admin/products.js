@@ -25,7 +25,7 @@ import {
     updateStatus,
     upsertSpecification
 } from '../../services/products.service.js';
-import { formatCurrency, formatDateTime, getStatusBadgeClass, setButtonLoading } from '../../utils.js';
+import { attachImageFallback, bindModalDismiss, formatCurrency, formatDateTime, getStatusBadgeClass, isSafeImageUrl, setButtonLoading } from '../../utils.js';
 import { clearFieldError, mapValidationErrors, setFieldError } from '../auth-shared.js';
 import { parseOrdersPageParam } from '../orders.js';
 import { sortProductImages, sortProductSpecifications } from '../product-details.js';
@@ -477,7 +477,7 @@ export async function initAdminProductsPage() {
             const tr = document.createElement('tr');
 
             const prevTd = document.createElement('td');
-            if (isValidHttpUrl(imgObj.imageUrl)) {
+            if (isSafeImageUrl(imgObj.imageUrl, { allowRelative: true }) || isValidHttpUrl(imgObj.imageUrl)) {
                 const img = document.createElement('img');
                 img.src = imgObj.imageUrl;
                 img.alt = imgObj.altText || activeMsProduct?.name || 'Product';
@@ -485,8 +485,14 @@ export async function initAdminProductsPage() {
                 img.style.height = '42px';
                 img.style.objectFit = 'cover';
                 img.style.borderRadius = '8px';
+                attachImageFallback(img, () => {
+                    prevTd.replaceChildren();
+                    prevTd.className = 'text-muted';
+                    prevTd.textContent = '\u2014';
+                });
                 prevTd.appendChild(img);
             } else {
+                prevTd.className = 'text-muted';
                 prevTd.textContent = '\u2014';
             }
 
@@ -936,6 +942,7 @@ export async function initAdminProductsPage() {
     addBtn?.addEventListener('click', () => openProductModal(null));
     document.getElementById('product-modal-close')?.addEventListener('click', closeProductModal);
     document.getElementById('product-modal-cancel')?.addEventListener('click', closeProductModal);
+    bindModalDismiss(prodBackdrop, closeProductModal);
 
     pfName?.addEventListener('input', () => {
         clearFieldError(pfName, pfErrs.name);
@@ -1028,6 +1035,7 @@ export async function initAdminProductsPage() {
     msTabSpecs?.addEventListener('click', () => switchMsTab('specs'));
     document.getElementById('ms-modal-close')?.addEventListener('click', () => msBackdrop?.classList.add('hidden'));
     document.getElementById('ms-modal-done')?.addEventListener('click', () => msBackdrop?.classList.add('hidden'));
+    bindModalDismiss(msBackdrop, () => msBackdrop?.classList.add('hidden'));
 
     imgForm?.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -1114,6 +1122,7 @@ export async function initAdminProductsPage() {
     // Stock Modal Events
     document.getElementById('stock-modal-close')?.addEventListener('click', () => stockBackdrop?.classList.add('hidden'));
     document.getElementById('stock-modal-done')?.addEventListener('click', () => stockBackdrop?.classList.add('hidden'));
+    bindModalDismiss(stockBackdrop, () => stockBackdrop?.classList.add('hidden'));
 
     stockConflictReloadBtn?.addEventListener('click', async () => {
         stockConflictBanner?.classList.add('hidden');

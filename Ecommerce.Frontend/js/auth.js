@@ -18,13 +18,22 @@ function getLocation() {
  * @param {string} [fallback]
  * @returns {string}
  */
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+
 export function getSafeRedirectPath(redirectParam, fallback = ROUTES.HOME) {
     if (!redirectParam || typeof redirectParam !== 'string') {
         return fallback;
     }
 
     const trimmed = redirectParam.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    if (
+        !trimmed ||
+        CONTROL_CHARS_RE.test(trimmed) ||
+        !trimmed.startsWith('/') ||
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('/\\') ||
+        trimmed.includes('\\')
+    ) {
         return fallback;
     }
 
@@ -120,7 +129,7 @@ export function logout(redirectTo = ROUTES.LOGIN) {
     clearAuth();
     const loc = getLocation();
     if (loc) {
-        loc.href = redirectTo;
+        loc.href = getSafeRedirectPath(redirectTo, ROUTES.LOGIN);
     }
 }
 

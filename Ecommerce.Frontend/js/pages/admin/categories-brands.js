@@ -17,7 +17,7 @@ import {
     remove as removeCategory,
     update as updateCategory
 } from '../../services/categories.service.js';
-import { getStatusBadgeClass, setButtonLoading } from '../../utils.js';
+import { bindModalDismiss, getStatusBadgeClass, isSafeHttpUrl, setButtonLoading } from '../../utils.js';
 import { clearFieldError, mapValidationErrors, setFieldError } from '../auth-shared.js';
 
 /**
@@ -47,17 +47,7 @@ export function isValidHttpUrl(url) {
         return true;
     }
 
-    const trimmed = String(url).trim();
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-        return false;
-    }
-
-    try {
-        const parsed = new URL(trimmed);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch {
-        return false;
-    }
+    return isSafeHttpUrl(String(url));
 }
 
 /**
@@ -547,6 +537,8 @@ export async function initCategoriesBrandsPage() {
     document.getElementById('category-modal-cancel')?.addEventListener('click', closeCategoryModal);
     document.getElementById('brand-modal-close')?.addEventListener('click', closeBrandModal);
     document.getElementById('brand-modal-cancel')?.addEventListener('click', closeBrandModal);
+    bindModalDismiss(catBackdrop, closeCategoryModal);
+    bindModalDismiss(brandBackdrop, closeBrandModal);
 
     catForm?.addEventListener('submit', async (event) => {
         event.preventDefault();
